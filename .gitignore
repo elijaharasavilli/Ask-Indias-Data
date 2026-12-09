@@ -1,14 +1,23 @@
 .env
+.venv/
+venv/
+.ruff_cache/
 data/*.duckdb
 __pycache__/
 .pytest_cache/
 frontend/node_modules/
 frontend/dist/
 evals/results/
-# keep the two small files that cannot be downloaded directly
+# raw data: only files whose terms allow reproduction are kept (see data/raw/SOURCES.md)
 !data/raw/
 data/raw/*
 !data/raw/udise-education-highlights-aid-extract.csv
 !data/raw/AID-derived-NCRB-projected-population-2022.csv
 !data/raw/README-education.txt
+!data/raw/SOURCES.md
+# original RBI and MoSPI files: their terms allow unmodified reproduction with acknowledgement
+!data/raw/58T_*.XLSX
+!data/raw/102T_*.XLSX
+!data/raw/17T_*.XLSX
+!data/raw/3.23.xlsx
 frontend/*.tsbuildinfo

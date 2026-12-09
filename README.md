@@ -60,7 +60,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 - **Periods stay honest.** Crop years, academic years, calendar years and snapshot dates are separate columns, and answers say which period each number comes from.
 - `ALL INDIA` roll-ups are removed; `.` (not applicable) and `-` (not available) become NULL, never 0.
 
-Raw files are not stored in the repo (RBI and Census terms ask for acknowledgement), so `scripts/download_data.py` fetches them from the official URLs.
+The original RBI and MoSPI files are kept unmodified in `data/raw/`, which their terms allow with acknowledgement (see [`data/raw/SOURCES.md`](data/raw/SOURCES.md)). The Census file is not redistributed, because the Registrar General asks for permission first, so `scripts/download_data.py` fetches it from censusindia.gov.in and checks every download is a real Excel file.
 
 ## Architecture
 

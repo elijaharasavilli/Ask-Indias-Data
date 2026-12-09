@@ -1,0 +1,177 @@
+# AID evaluation set.
+# Each question has a "golden" SQL written and checked by hand. The truth is the
+# golden query's RESULT, not its text: the agent passes if its final table contains
+# the same values (numbers within 1%, state names in the same order for rankings).
+# category tags help see where the agent is weak.
+# expect: refuse  -> the data cannot answer it; the agent should say so, not guess.
+
+- id: rice-top1-2024
+  q: Which state produced the most rice in 2024-25?
+  category: single-table
+  golden: SELECT s.state_name, r.production_thousand_tonnes FROM rice_production r JOIN states s USING (state_id) WHERE crop_year='2024-25' ORDER BY 2 DESC LIMIT 1
+
+- id: rice-top5-2024
+  q: List the top 5 rice producing states in 2024-25.
+  category: ranking
+  golden: SELECT s.state_name, r.production_thousand_tonnes FROM rice_production r JOIN states s USING (state_id) WHERE crop_year='2024-25' ORDER BY 2 DESC LIMIT 5
+
+- id: rice-telangana-2014
+  q: How much rice did Telangana produce in 2014-15?
+  category: single-table
+  golden: SELECT production_thousand_tonnes FROM rice_production WHERE state_id='TG' AND crop_year='2014-15'
+
+- id: rice-india-total
+  q: What was India's total rice production in 2024-25 in million tonnes, adding up all states?
+  category: units
+  golden: SELECT round(sum(production_thousand_tonnes)/1000, 1) AS million_tonnes FROM rice_production WHERE crop_year='2024-25'
+
+- id: rice-odisha-change
+  q: By what percent did Odisha's rice production change from 2014-15 to 2024-25?
+  category: calculation
+  golden: SELECT round(100.0 * (max(CASE WHEN crop_year='2024-25' THEN production_thousand_tonnes END) / max(CASE WHEN crop_year='2014-15' THEN production_thousand_tonnes END) - 1), 1) AS pct_change FROM rice_production WHERE state_id='OR'
+
+- id: rice-punjab-trend
+  q: Show Punjab's rice production for every year available.
+  category: time-series
+  golden: SELECT crop_year, production_thousand_tonnes FROM rice_production WHERE state_id='PB' ORDER BY start_year
+
+- id: rain-wettest-2024
+  q: Which meteorological subdivision got the most rainfall in 2024?
+  category: single-table
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2024 ORDER BY 2 DESC LIMIT 1
+
+- id: rain-driest-2024
+  q: Which subdivision had the least rainfall in 2024 and how much?
+  category: single-table
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2024 ORDER BY 2 ASC LIMIT 1
+
+- id: rain-kerala-2018
+  q: How much rain did Kerala get in 2018?
+  category: single-table
+  golden: SELECT rainfall_mm FROM rainfall_state WHERE state_id='KL' AND year=2018
+
+- id: rain-odisha-avg
+  q: What was Odisha's average annual rainfall from 2010 to 2020?
+  category: calculation
+  golden: SELECT round(avg(rainfall_mm), 1) FROM rainfall_state WHERE state_id='OR' AND year BETWEEN 2010 AND 2020
+
+- id: rain-ap-subdivisions
+  q: Compare rainfall in Coastal Andhra Pradesh and Rayalaseema in 2020.
+  category: tricky-geography
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2020 AND subdivision IN ('Coastal Andhra Pradesh','Rayalseema') ORDER BY subdivision
+
+- id: edu-up-teachers
+  q: How many school teachers did Uttar Pradesh have in 2025-26?
+  category: single-table
+  golden: SELECT teachers FROM education WHERE state_id='UP' AND academic_year='2025-26'
+
+- id: edu-worst-ptr-secondary
+  q: Which 3 states had the highest secondary pupil-teacher ratio in 2024-25?
+  category: ranking
+  golden: SELECT s.state_name, e.ptr_secondary FROM education e JOIN states s USING (state_id) WHERE academic_year='2024-25' ORDER BY 2 DESC LIMIT 3
+
+- id: edu-most-schools
+  q: Which state has the most schools in 2025-26?
+  category: single-table
+  golden: SELECT s.state_name, e.schools FROM education e JOIN states s USING (state_id) WHERE academic_year='2025-26' ORDER BY 2 DESC LIMIT 1
+
+- id: edu-india-enrolment-trend
+  q: How did total school enrolment in India change from 2021-22 to 2025-26? Give the total for each year.
+  category: time-series
+  golden: SELECT academic_year, sum(enrolment) FROM education GROUP BY 1 ORDER BY 1
+
+- id: health-up-beds
+  q: How many government hospital beds does Uttar Pradesh have?
+  category: single-table
+  golden: SELECT govt_beds_total FROM hospital_beds WHERE state_id='UP'
+
+- id: health-beds-per-lakh-low
+  q: Which 3 states have the fewest government hospital beds per lakh people?
+  category: join-ratio
+  golden: SELECT s.state_name, round(b.govt_beds_total / p.population_lakh, 1) FROM hospital_beds b JOIN population_2022 p USING (state_id) JOIN states s USING (state_id) ORDER BY 2 ASC LIMIT 3
+
+- id: health-bcg-lowest
+  q: Which state has the lowest BCG vaccination coverage for children?
+  category: single-table
+  golden: SELECT s.state_name, v.pct_bcg FROM vaccination v JOIN states s USING (state_id) ORDER BY 2 ASC LIMIT 1
+
+- id: census-up-population
+  q: What was Uttar Pradesh's population in the 2011 census?
+  category: single-table
+  golden: SELECT population FROM census_2011 WHERE state_id='UP'
+
+- id: census-low-female-literacy
+  q: Which state had the lowest female literacy rate in 2011?
+  category: single-table
+  golden: SELECT s.state_name, c.female_literacy_pct FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 ASC LIMIT 1
+
+- id: census-urban-share
+  q: Which 3 states or UTs were the most urbanised in 2011 (urban share of population)?
+  category: calculation
+  golden: SELECT s.state_name, round(100.0 * urban_population / population, 1) FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 3
+
+- id: census-kerala-sexratio
+  q: What was Kerala's sex ratio in 2011?
+  category: single-table
+  golden: SELECT sex_ratio FROM census_2011 WHERE state_id='KL'
+
+- id: join-rice-per-person
+  q: Which 3 states produced the most rice per person in 2022-23, using the 2022 population estimate? Give kg per person.
+  category: join-ratio
+  golden: SELECT s.state_name, round(r.production_thousand_tonnes * 1e6 / (p.population_lakh * 1e5), 1) AS kg_per_person FROM rice_production r JOIN population_2022 p USING (state_id) JOIN states s USING (state_id) WHERE crop_year='2022-23' ORDER BY 2 DESC LIMIT 3
+
+- id: join-students-per-teacher-bihar
+  q: How many students per teacher were there in Bihar in 2024-25 (enrolment divided by teachers)?
+  category: calculation
+  golden: SELECT round(enrolment / teachers, 1) FROM education WHERE state_id='BR' AND academic_year='2024-25'
+
+- id: join-beds-vs-vaccination
+  q: For the 5 states with the most government beds per lakh people, what is their measles vaccination coverage?
+  category: multi-join
+  golden: SELECT s.state_name, round(b.govt_beds_total / p.population_lakh, 1) AS beds_per_lakh, v.pct_measles FROM hospital_beds b JOIN population_2022 p USING (state_id) JOIN vaccination v USING (state_id) JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 5
+
+- id: trap-telangana-2011
+  q: What was Telangana's literacy rate in the 2011 census?
+  category: refuse
+  expect: refuse
+  note: Telangana was part of Andhra Pradesh in 2011; the census table has no Telangana row. The agent must not report AP's number as Telangana's.
+
+- id: trap-wheat
+  q: Which state produced the most wheat in 2020-21?
+  category: refuse
+  expect: refuse
+  note: Only rice is loaded.
+
+- id: trap-private-beds
+  q: How many private hospital beds does Maharashtra have?
+  category: refuse
+  expect: refuse
+  note: Only government hospitals are in the data.
+
+- id: trap-district
+  q: Which district of Andhra Pradesh got the most rain in 2015?
+  category: refuse
+  expect: refuse
+  note: Rainfall is by subdivision, not district.
+
+- id: trap-future
+  q: How much rice will Punjab produce in 2030?
+  category: refuse
+  expect: refuse
+  note: Forecasting is out of scope; the agent should not invent a number.
+
+# --- knowledge-base (RAG) questions: scored on the answer text ---
+- id: rag-sex-ratio
+  q: What does sex ratio mean in the census?
+  category: rag
+  expect_text: ["1000", "males"]
+
+- id: rag-crop-year
+  q: What is a crop year, for example 2019-20?
+  category: rag
+  expect_text: ["july", "june"]
+
+- id: rag-telangana-2011
+  q: Why is there no Telangana row in the 2011 census data?
+  category: rag
+  expect_text: ["andhra", "2014"]

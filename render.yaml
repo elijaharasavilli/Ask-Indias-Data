@@ -1,0 +1,15 @@
+# One-click deploy on Render (free plan): New > Blueprint > pick this repo.
+# Add AID_API_KEY in the Render dashboard (Environment), never in this file.
+services:
+  - type: web
+    name: ask-indias-data
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: AID_API_KEY
+        sync: false
+      - key: AID_MODEL
+        value: gemini-3.8-flash
+      - key: AID_RATE_PER_MIN
+        value: "6"

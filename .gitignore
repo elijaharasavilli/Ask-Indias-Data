@@ -1,0 +1,14 @@
+.env
+data/*.duckdb
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+evals/results/
+# keep the two small files that cannot be downloaded directly
+!data/raw/
+data/raw/*
+!data/raw/udise-education-highlights-aid-extract.csv
+!data/raw/AID-derived-NCRB-projected-population-2022.csv
+!data/raw/README-education.txt
+frontend/*.tsbuildinfo

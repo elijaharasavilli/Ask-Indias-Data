@@ -17,6 +17,10 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 
 </div>
 
+### 🎬 Demo (71 s, with voiceover)
+
+https://github.com/user-attachments/assets/5658906a-a618-40da-80e4-a5756cb7b308
+
 ## What it does
 
 > **"Which 5 states produced the most rice in 2024-25?"**

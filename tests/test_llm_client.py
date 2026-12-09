@@ -92,8 +92,8 @@ def test_busy_model_falls_back(server, monkeypatch):
     events = list(run_agent("top rice?", SafeDB(), OpenAICompatible()))
     assert events[-1]["type"] == "answer"
     models = [c["model"] for c in calls]
-    assert models.count("busy-model") == 3                 # retried 3 times, then switched
-    assert set(models[3:]) == {"fake"}                     # and stayed on the backup for the whole question
+    assert models[0] == "busy-model" and models.count("busy-model") == 1   # busy: switch at once, no waiting
+    assert set(models[1:]) == {"fake"}                                    # and stay on it for the whole question
 
 
 def test_retry_delay_reads_provider_hint():
@@ -104,3 +104,36 @@ def test_retry_delay_reads_provider_hint():
     assert retry_delay(E('429 ... "retryDelay": "17s"'), default=5) == 17
     assert retry_delay(E("429 quota exceeded"), default=5) == 5
     assert retry_delay(E('"retryDelay": "300s"'), default=5) == 30   # capped
+
+
+def test_switches_to_backup_provider_when_main_is_busy(server, monkeypatch):
+    """Gemini busy -> Groq (a different provider with its own key and quota)."""
+    monkeypatch.setenv("AID_API_KEY", "gemini-key")
+    monkeypatch.setenv("AID_BASE_URL", server)
+    monkeypatch.setenv("AID_MODEL", "busy-model")
+    monkeypatch.setenv("AID_FALLBACK_MODELS", "busy-model")
+    monkeypatch.setenv("AID_BACKUP_API_KEY", "groq-key")
+    monkeypatch.setenv("AID_BACKUP_BASE_URL", server)
+    monkeypatch.setenv("AID_BACKUP_MODELS", "fake")
+    monkeypatch.setenv("AID_RETRY_WAIT", "0")
+    model = OpenAICompatible()
+    assert [p for p, _, _ in model.routes] == ["main", "backup"]
+    calls.clear()
+    events = list(run_agent("top rice?", SafeDB(), model))
+    assert events[-1]["type"] == "answer"
+    waits = [e for e in events if e["type"] == "wait"]
+    assert waits and "switching to fake" in waits[0]["reason"]
+
+
+def test_all_busy_waits_then_gives_up(server, monkeypatch):
+    monkeypatch.setenv("AID_API_KEY", "k")
+    monkeypatch.setenv("AID_BASE_URL", server)
+    monkeypatch.setenv("AID_MODEL", "busy-model")
+    monkeypatch.setenv("AID_FALLBACK_MODELS", "busy-model")
+    monkeypatch.delenv("AID_BACKUP_API_KEY", raising=False)
+    monkeypatch.setenv("AID_RETRY_WAIT", "0")
+    calls.clear()
+    events = list(run_agent("q", SafeDB(), OpenAICompatible()))
+    assert events[-1]["type"] == "error" and "overloaded" in events[-1]["message"]
+    assert len(calls) == OpenAICompatible.PASSES             # tried again after waiting, then stopped
+    assert any("All free AI models are busy" in e.get("reason", "") for e in events if e["type"] == "wait")

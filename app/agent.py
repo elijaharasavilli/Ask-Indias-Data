@@ -90,60 +90,82 @@ def retry_delay(err: Exception, default: float, cap: float = 30.0) -> float:
 
 
 class OpenAICompatible:
-    """Works with any OpenAI-compatible API: Google Gemini (free tier), Groq, OpenAI.
-    Configure with env vars: AID_API_KEY, AID_BASE_URL, AID_MODEL, AID_FALLBACK_MODELS.
+    """Works with any OpenAI-compatible API: Google Gemini, Groq, OpenAI.
 
-    Free AI tiers are sometimes overloaded (503) or rate-limited (429). Each call retries
-    with a short wait, and the first call of a question can fall back to backup models.
-    Once a model has answered, the rest of that question stays on the same model,
-    because Gemini's thought signatures are only valid for the model that made them.
+    Configure with env vars:
+      AID_API_KEY, AID_BASE_URL, AID_MODEL, AID_FALLBACK_MODELS       (main provider, default Gemini)
+      AID_BACKUP_API_KEY, AID_BACKUP_BASE_URL, AID_BACKUP_MODELS      (optional second provider, default Groq)
+
+    Free AI tiers are often busy (503) or rate-limited (429), and each provider has its own quota.
+    So every call walks through a list of routes (provider + model) and moves to the next one
+    straight away when one is busy; only if all are busy does it wait and try again.
+    Once a route has answered, the rest of that question stays on it, because Gemini's
+    thought signatures are only valid for the model that made them.
     One instance is created per question."""
 
     RETRYABLE = (429, 500, 502, 503, 504)
+    PASSES = 3
 
     def __init__(self):
         from openai import OpenAI
-        self.client = OpenAI(
-            api_key=os.environ["AID_API_KEY"],
-            base_url=os.environ.get("AID_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
-            timeout=60, max_retries=0)  # retries are handled below, with model fallback
+        self.routes: list[tuple[str, Any, str]] = []  # (provider, client, model)
+
+        def add(provider: str, key: str | None, base_url: str, models: list[str]):
+            if not key:
+                return
+            client = OpenAI(api_key=key, base_url=base_url, timeout=60, max_retries=0)
+            for m in dict.fromkeys(m.strip() for m in models if m.strip()):
+                self.routes.append((provider, client, m))
+
         primary = os.environ.get("AID_MODEL", "gemini-3.8-flash")
-        backups = os.environ.get("AID_FALLBACK_MODELS", "gemini-3.6-flash,gemini-3.5-flash-lite")
-        self.models = [primary] + [m.strip() for m in backups.split(",") if m.strip() and m.strip() != primary]
-        self.pinned: str | None = None
-        self.notices: list[dict] = []  # "waiting for the rate limit" messages, shown live in the UI
+        add("gemini" if "google" in os.environ.get("AID_BASE_URL", "googleapis") else "main",
+            os.environ["AID_API_KEY"],
+            os.environ.get("AID_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"),
+            [primary] + os.environ.get("AID_FALLBACK_MODELS", "gemini-3.6-flash,gemini-3.5-flash-lite").split(","))
+        add("backup", os.environ.get("AID_BACKUP_API_KEY"),
+            os.environ.get("AID_BACKUP_BASE_URL", "https://api.groq.com/openai/v1"),
+            os.environ.get("AID_BACKUP_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(","))
+        self.pinned: tuple[str, Any, str] | None = None
+        self.notices: list[dict] = []  # "waiting"/"switching" messages, shown live in the UI
         self.wait = float(os.environ.get("AID_RETRY_WAIT", "2"))
 
     @property
+    def models(self) -> list[str]:
+        return [m for _, _, m in self.routes]
+
+    @property
     def model(self) -> str:
-        return self.pinned or self.models[0]
+        return (self.pinned or self.routes[0])[2]
 
     tool_choice = "required"  # force a tool call; some providers only accept "auto"
 
     def _create(self, **kw):
         from openai import APIConnectionError, APIStatusError, APITimeoutError
         last: Exception | None = None
-        for model in [self.pinned] if self.pinned else self.models:
-            for attempt in range(3):
+        routes = [self.pinned] if self.pinned else self.routes
+        for attempt in range(self.PASSES):
+            delay = 0.0
+            for i, route in enumerate(routes):
+                provider, client, model = route
                 try:
-                    r = self.client.chat.completions.create(model=model, **kw)
-                    self.pinned = model
+                    r = client.chat.completions.create(model=model, **kw)
+                    self.pinned = route
                     return r
                 except (APIConnectionError, APITimeoutError) as e:
-                    last = e
+                    last, d = e, self.wait
                 except APIStatusError as e:
                     if e.status_code not in self.RETRYABLE:
                         raise
                     last = e
-                    if e.status_code == 429:  # rate limit: wait as long as the provider asks (capped)
-                        secs = retry_delay(e, default=self.wait * 5 * (attempt + 1))
-                        self.notices.append({"seconds": round(secs), "reason": "Free AI tier is busy (rate limit)"})
-                        time.sleep(secs)
-                        continue
-                secs = self.wait * (attempt + 1)
-                self.notices.append({"seconds": round(secs), "reason": f"{model} is overloaded, retrying"})
+                    d = retry_delay(e, default=self.wait * 5) if e.status_code == 429 else self.wait
+                delay = max(delay, d) if delay else d
+                if i + 1 < len(routes):  # another provider/model may still have quota: switch now
+                    self.notices.append({"seconds": 0, "reason": f"{model} is busy, switching to {routes[i + 1][2]}"})
+            if attempt + 1 < self.PASSES:  # everything was busy: wait, then try the whole list again
+                secs = min(30.0, delay * (attempt + 1))
+                self.notices.append({"seconds": round(secs), "reason": "All free AI models are busy, waiting"})
                 time.sleep(secs)
-        raise last  # every model was busy
+        raise last  # every route stayed busy
 
     def chat(self, messages, tools):
         from openai import BadRequestError

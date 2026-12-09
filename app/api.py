@@ -62,7 +62,8 @@ class Ask(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "cached_answers": len(cache), "ai": has_api_key(), "model": os.environ.get("AID_MODEL", "gemini-3.8-flash") if has_api_key() else None}
+    return {"ok": True, "cached_answers": len(cache), "ai": has_api_key(), "model": os.environ.get("AID_MODEL", "gemini-3.8-flash") if has_api_key() else None,
+            "backup": bool(os.environ.get("AID_BACKUP_API_KEY"))}
 
 
 @app.get("/api/examples")

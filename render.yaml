@@ -9,6 +9,8 @@ services:
     envVars:
       - key: AID_API_KEY
         sync: false
+      - key: AID_BACKUP_API_KEY   # optional: free Groq key, used when Gemini is busy
+        sync: false
       - key: AID_MODEL
         value: gemini-3.8-flash
       - key: AID_RATE_PER_MIN

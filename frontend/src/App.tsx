@@ -62,7 +62,7 @@ export default function App() {
       await ask(text, (e) => {
         if (e.type === "step") addTrace({ kind: "step", text: e.label });
         else if (e.type === "docs") addTrace({ kind: "docs", text: `Searched knowledge base: ${e.titles.length} passage${e.titles.length === 1 ? "" : "s"}`, detail: e.titles.join(" · ") || "no match" });
-        else if (e.type === "wait") addTrace({ kind: "wait", text: e.reason, until: Date.now() + e.seconds * 1000 })
+        else if (e.type === "wait") addTrace({ kind: "wait", text: e.reason, until: e.seconds > 0 ? Date.now() + e.seconds * 1000 : undefined })
         else if (e.type === "sql") addTrace({ kind: "sql", text: e.purpose || "Running SQL", detail: e.sql });
         else if (e.type === "rows") addTrace({ kind: "rows", text: `Got ${e.count} row${e.count === 1 ? "" : "s"}` });
         else if (e.type === "sql_error") addTrace({ kind: "warn", text: "Query failed, fixing it", detail: e.message });
@@ -150,7 +150,7 @@ export default function App() {
           <p className="note">Demo mode: the example questions run live on the real data. Free-form questions need the AI key.</p>
         )}
 
-        <Showcase insights={insights} tests="90 tests" onAsk={askExample} />
+        <Showcase insights={insights} tests="92 tests" onAsk={askExample} />
       </section>
 
       <InsightStrip facts={insights?.facts ?? []} onAsk={askExample} />
@@ -207,7 +207,7 @@ export default function App() {
         <div className="metrics">
           <div><b>4</b><span>layers of SQL safety</span></div>
           <div><b>33</b><span>benchmark questions</span></div>
-          <div><b>90</b><span>automated tests</span></div>
+          <div><b>92</b><span>automated tests</span></div>
           <div><b>0</b><span>numbers from the model's memory</span></div>
         </div>
       </section>

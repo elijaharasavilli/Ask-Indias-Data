@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-90%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-92%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -38,7 +38,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 | SQL errors | The error goes back to the agent, which **fixes its own query** (tested). |
 | Definitions get made up | Definitions, units and caveats live in a **knowledge base the agent searches (BM25 retrieval)**; cited passages are matched to real ones. |
 | "Confidently wrong" | It says when the data can't answer (wheat isn't loaded, private hospitals aren't covered, Telangana didn't exist in 2011). |
-| Free AI tiers are slow and rate-limited | Repeated questions come back **instantly from an answer cache** (no AI call); on a rate limit the agent waits as long as the provider asks, shows a **live countdown**, and falls back to backup models. |
+| Free AI tiers are slow and rate-limited | Repeated questions come back **instantly from an answer cache** (no AI call); when a model is busy the agent **switches at once to another model or a second provider** (Gemini, then Groq, each with its own free quota), and only if all are busy waits with a **live countdown**. |
 | "Seems to work" | A **33-question benchmark** with hand-checked golden SQL, scored by execution accuracy, plus trap and RAG questions. |
 
 ## Data: 7 official sources, 36 states and UTs
@@ -88,7 +88,7 @@ flowchart LR
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit |
 | `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
 | `evals/` | 33-question benchmark and runner |
-| `tests/` | 90 tests: data vs official figures, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `tests/` | 92 tests: data vs official figures, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Run it locally
 
@@ -96,7 +96,7 @@ flowchart LR
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 90 tests
+python -m pytest -q                  # 92 tests
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173

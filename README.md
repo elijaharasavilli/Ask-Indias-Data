@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-92%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-94%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -92,7 +92,17 @@ flowchart LR
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit |
 | `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
 | `evals/` | 33-question benchmark and runner |
-| `tests/` | 92 tests: data vs official figures, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `tests/` | 94 tests: data vs official figures, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+
+## Tested under chaos
+
+AID's AI client is tested with [ChaosLLM](https://github.com/elijaharasavilli/chaosllm), my chaos-testing tool
+for LLM apps. It injects rate limits, outages, hangs, retired models and broken tool calls. The first run found
+two real bugs, both fixed and now covered by tests:
+
+- a **retired model (404)** ended the question instead of switching to the next model, which is exactly what
+  happened in production when `gemini-2.5-flash` was retired
+- a **200 reply with no choices** crashed with `IndexError` instead of being retried
 
 ## Run it locally
 
@@ -100,7 +110,7 @@ flowchart LR
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 92 tests
+python -m pytest -q                  # 94 tests
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173

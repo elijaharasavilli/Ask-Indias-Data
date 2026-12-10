@@ -15,7 +15,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1        # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 pip install -r requirements.txt
 python -m etl.build                 # builds data\aid.duckdb from data\raw
-python -m pytest -q                 # should say: 92 passed
+python -m pytest -q                 # should say: 94 passed
 ```
 
 ## 2. Add your free AI key (2 min)

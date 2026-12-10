@@ -89,6 +89,10 @@ def retry_delay(err: Exception, default: float, cap: float = 30.0) -> float:
     return min(cap, float(m.group(1))) if m else min(cap, default)
 
 
+class EmptyReply(Exception):
+    """HTTP 200 but no choices: retried like a busy model."""
+
+
 class OpenAICompatible:
     """Works with any OpenAI-compatible API: Google Gemini, Groq, OpenAI.
 
@@ -113,7 +117,7 @@ class OpenAICompatible:
         def add(provider: str, key: str | None, base_url: str, models: list[str]):
             if not key:
                 return
-            client = OpenAI(api_key=key, base_url=base_url, timeout=60, max_retries=0)
+            client = OpenAI(api_key=key, base_url=base_url, timeout=45, max_retries=0)
             for m in dict.fromkeys(m.strip() for m in models if m.strip()):
                 self.routes.append((provider, client, m))
 
@@ -126,6 +130,7 @@ class OpenAICompatible:
             os.environ.get("AID_BACKUP_BASE_URL", "https://api.groq.com/openai/v1"),
             os.environ.get("AID_BACKUP_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(","))
         self.pinned: tuple[str, Any, str] | None = None
+        self.dead: set[str] = set()  # models that answered 404 (retired / no access)
         self.notices: list[dict] = []  # "waiting"/"switching" messages, shown live in the UI
         self.wait = float(os.environ.get("AID_RETRY_WAIT", "2"))
 
@@ -142,30 +147,46 @@ class OpenAICompatible:
     def _create(self, **kw):
         from openai import APIConnectionError, APIStatusError, APITimeoutError
         last: Exception | None = None
-        routes = [self.pinned] if self.pinned else self.routes
         for attempt in range(self.PASSES):
-            delay = 0.0
+            routes = [self.pinned] if self.pinned else [r for r in self.routes if r[2] not in self.dead]
+            if not routes:
+                break
+            delay, busy = 0.0, False
             for i, route in enumerate(routes):
                 provider, client, model = route
                 try:
                     r = client.chat.completions.create(model=model, **kw)
+                    if not r.choices:  # some gateways answer 200 with no choices: treat it as busy
+                        raise EmptyReply(f"{model} returned no choices")
                     self.pinned = route
                     return r
-                except (APIConnectionError, APITimeoutError) as e:
+                except (APIConnectionError, APITimeoutError, EmptyReply) as e:
                     last, d = e, self.wait
                 except APIStatusError as e:
+                    if e.status_code == 404 and not self.pinned:
+                        # model retired or not available for this key (it happened with gemini-2.5-flash):
+                        # skip it for good and use the next model right away
+                        last = e
+                        self.dead.add(model)
+                        if i + 1 < len(routes):
+                            self.notices.append({"seconds": 0, "reason": f"{model} is not available, "
+                                                                         f"switching to {routes[i + 1][2]}"})
+                        continue
                     if e.status_code not in self.RETRYABLE:
                         raise
                     last = e
                     d = retry_delay(e, default=self.wait * 5) if e.status_code == 429 else self.wait
+                busy = True
                 delay = max(delay, d) if delay else d
                 if i + 1 < len(routes):  # another provider/model may still have quota: switch now
                     self.notices.append({"seconds": 0, "reason": f"{model} is busy, switching to {routes[i + 1][2]}"})
+            if not busy:  # nothing busy, only unavailable models: waiting won't help
+                break
             if attempt + 1 < self.PASSES:  # everything was busy: wait, then try the whole list again
                 secs = min(30.0, delay * (attempt + 1))
                 self.notices.append({"seconds": round(secs), "reason": "All free AI models are busy, waiting"})
                 time.sleep(secs)
-        raise last  # every route stayed busy
+        raise last or RuntimeError("no AI model is available")  # every route stayed busy or unavailable
 
     def chat(self, messages, tools):
         from openai import BadRequestError
@@ -264,6 +285,8 @@ def friendly_error(e: Exception) -> str:
                 "or try one of the example questions (they work instantly).")
     if code in (500, 502, 503, 504):
         return "The AI service is overloaded right now. Please try again in a minute."
+    if code == 404:
+        return "The configured AI model is not available any more. The site owner needs to update AID_MODEL."
     return f"The AI service failed: {e}"
 
 

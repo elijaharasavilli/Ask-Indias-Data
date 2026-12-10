@@ -150,7 +150,7 @@ export default function App() {
           <p className="note">Demo mode: the example questions run live on the real data. Free-form questions need the AI key.</p>
         )}
 
-        <Showcase insights={insights} tests="92 tests" onAsk={askExample} />
+        <Showcase insights={insights} tests="94 tests" onAsk={askExample} />
       </section>
 
       <InsightStrip facts={insights?.facts ?? []} onAsk={askExample} />
@@ -207,7 +207,7 @@ export default function App() {
         <div className="metrics">
           <div><b>4</b><span>layers of SQL safety</span></div>
           <div><b>33</b><span>benchmark questions</span></div>
-          <div><b>92</b><span>automated tests</span></div>
+          <div><b>94</b><span>automated tests</span></div>
           <div><b>0</b><span>numbers from the model's memory</span></div>
         </div>
       </section>

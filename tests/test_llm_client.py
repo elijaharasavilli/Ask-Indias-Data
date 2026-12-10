@@ -33,6 +33,10 @@ def tool_reply(name, args, i):
 async def completions(req: Request):
     body = await req.json()
     calls.append(body)
+    if body["model"] == "retired-model":  # like gemini-2.5-flash after it was retired
+        return __import__("fastapi").responses.JSONResponse({"error": {"message": "model not found", "code": "model_not_found"}}, 404)
+    if body["model"] == "empty-model":  # some gateways answer 200 with no choices
+        return {"id": "e", "object": "chat.completion", "created": 0, "model": "empty-model", "choices": []}
     if body["model"] == "busy-model":  # like an overloaded free tier
         return __import__("fastapi").responses.JSONResponse({"error": {"message": "overloaded"}}, 503)
     if body.get("tool_choice") == "required" and len(calls) == 1:
@@ -137,3 +141,33 @@ def test_all_busy_waits_then_gives_up(server, monkeypatch):
     assert events[-1]["type"] == "error" and "overloaded" in events[-1]["message"]
     assert len(calls) == OpenAICompatible.PASSES             # tried again after waiting, then stopped
     assert any("All free AI models are busy" in e.get("reason", "") for e in events if e["type"] == "wait")
+
+
+def test_retired_and_empty_models_are_skipped(server, monkeypatch):
+    """Found by ChaosLLM (github.com/elijaharasavilli/chaosllm): a 404 model used to end the question,
+    and a 200 reply with no choices crashed with IndexError."""
+    monkeypatch.setenv("AID_API_KEY", "test")
+    monkeypatch.setenv("AID_BASE_URL", server)
+    monkeypatch.setenv("AID_MODEL", "retired-model")
+    monkeypatch.setenv("AID_FALLBACK_MODELS", "empty-model,fake")
+    monkeypatch.setenv("AID_RETRY_WAIT", "0")
+    monkeypatch.delenv("AID_BACKUP_API_KEY", raising=False)
+    calls.clear()
+    model = OpenAICompatible()
+    events = list(run_agent("top rice?", SafeDB(), model))
+    assert events[-1]["type"] == "answer", events
+    assert "retired-model" in model.dead and model.model == "fake"
+    waits = [e for e in events if e["type"] == "wait"]
+    assert any("not available" in e["reason"] for e in waits)
+
+
+def test_only_retired_models_gives_a_clear_error(server, monkeypatch):
+    monkeypatch.setenv("AID_API_KEY", "test")
+    monkeypatch.setenv("AID_BASE_URL", server)
+    monkeypatch.setenv("AID_MODEL", "retired-model")
+    monkeypatch.setenv("AID_FALLBACK_MODELS", "")
+    monkeypatch.delenv("AID_BACKUP_API_KEY", raising=False)
+    t = time.monotonic()
+    events = list(run_agent("top rice?", SafeDB(), OpenAICompatible()))
+    assert events[-1]["type"] == "error" and "not available" in events[-1]["message"]
+    assert time.monotonic() - t < 5  # no pointless waiting

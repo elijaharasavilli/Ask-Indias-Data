@@ -311,3 +311,5 @@ footer { display: flex; justify-content: space-between; }
 .trace li.wait i { border-color: #f5c542; animation: pulse 1s ease-in-out infinite; }
 .trace li.wait span { color: #f5c542; }
 .trace li.wait .cd { font-style: normal; font-family: var(--mono); font-size: 12px; color: #f5c542; }
+
+footer .live { color: var(--lime); font-family: var(--mono); }

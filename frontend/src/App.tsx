@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ask, getJSON, sendFeedback, type AgentEvent, type Example, type Health, type HistoryTurn, type Table } from "./api";
+import { ask, getJSON, sendFeedback, type Stats, type AgentEvent, type Example, type Health, type HistoryTurn, type Table } from "./api";
 import Explorer, { type TableInfo } from "./Explorer";
 import { cell } from "./format";
 import Palette from "./Palette";
@@ -18,6 +18,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 export default function App() {
   const [examples, setExamples] = useState<Example[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
   const [tables, setTables] = useState<TableInfo[]>([]);
   const [insights, setInsights] = useState<Insights | null>(null);
   const [q, setQ] = useState("");
@@ -33,6 +34,7 @@ export default function App() {
     getJSON<Health>("/api/health").then(setHealth).catch(() => setHealth({ ok: false, ai: false, model: null }));
     getJSON<TableInfo[]>("/api/tables").then(setTables).catch(() => {});
     getJSON<Insights>("/api/insights").then(setInsights).catch(() => {});
+    getJSON<Stats>("/api/stats").then(setStats).catch(() => {});
   }, []);
 
   /** Ask a question. followUp=true keeps the thread and sends earlier answers as context. */
@@ -221,12 +223,23 @@ export default function App() {
 
       <footer>
         <span>Built by Elijah Arasavilli</span>
+        {stats && stats.questions >= 20 && <span className="live">{liveLine(stats)}</span>}
         <span>Open data · honest answers · questions are logged without names to improve AID</span>
       </footer>
 
       <Palette open={palette} onClose={() => setPalette(false)} examples={examples} onAsk={(x) => run(x)} aiOn={!!health?.ai} />
     </div>
   );
+}
+
+/** "1,240 questions in the last 30 days · 96% answered · median 6.1s · 92% thumbs up" (only real numbers) */
+function liveLine(s: Stats): string {
+  const parts = [`${s.questions.toLocaleString("en-IN")} questions in the last ${s.days} days`,
+    `${Math.round((100 * s.answered) / s.questions)}% answered`];
+  if (s.median_seconds !== null) parts.push(`median ${s.median_seconds}s`);
+  const votes = s.thumbs_up + s.thumbs_down;
+  if (votes >= 10) parts.push(`${Math.round((100 * s.thumbs_up) / votes)}% thumbs up`);
+  return parts.join(" · ");
 }
 
 function toCSV(t: Table): string {

@@ -1,0 +1,16 @@
+# Keeps the free Render site awake in the daytime (India time), so visitors don't wait 30 to 50 s.
+# Render free gives 750 hours a month per workspace. Awake 7:30 AM to 12:30 AM IST is about 530 hours,
+# which leaves room for another free service. GitHub may delay scheduled runs by a few minutes.
+name: Keep site awake
+on:
+  schedule:
+    - cron: "*/10 2-18 * * *"   # every 10 min, 02:00 to 18:59 UTC = 7:30 AM to 12:29 AM IST
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 https://ask-indias-data.onrender.com/api/health

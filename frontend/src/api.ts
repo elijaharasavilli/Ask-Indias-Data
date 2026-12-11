@@ -63,3 +63,7 @@ export async function sendFeedback(qid: string, vote: "up" | "down", note = "") 
   });
   if (!r.ok) throw new Error(r.status === 429 ? "Too many votes, try again in a minute." : "Could not send feedback.");
 }
+
+/** Public usage numbers from /api/stats (no question text). */
+export type Stats = { questions: number; answered: number; ai_answers: number; median_seconds: number | null;
+  p95_seconds: number | null; thumbs_up: number; thumbs_down: number; days: number };

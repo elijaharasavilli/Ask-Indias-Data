@@ -46,6 +46,19 @@ https://github.com/user-attachments/assets/5658906a-a618-40da-80e4-a5756cb7b308
 | "Seems to work" | A **105-question benchmark** with hand-checked golden SQL, scored by execution accuracy: 33 dev questions plus a **72-question holdout set the agent was never tuned on**, including trap, knowledge, and Hindi and Telugu questions. |
 | "Nobody knows how it does with real users" | Every question on the live site is logged (no names) with speed and errors, visitors can mark answers right or wrong, and wrong answers become new test questions. Public numbers: `/api/stats`. |
 
+## Benchmark results
+
+| Question set | Questions | Correct | Date |
+|---|---|---|---|
+| Dev (written while building) | 33 | 33 | 9 Dec 2026 |
+| **Holdout (written after it was finished, never tuned on)** | **72** | **72** | 11 Dec 2026 |
+
+Scored by execution accuracy against hand checked golden SQL. The holdout includes 7 trap questions the data
+can't answer, joins across tables, census questions, and 6 questions in Hindi and Telugu.
+Model: gemini-3.8-flash with fallbacks, free tier, run in parts because of daily limits.
+When a test failed, the agent's answer was read first (`python -m evals.show_fails`); the scorer was only
+changed when the answer was really right (for example, "compare A and B" now accepts either order).
+
 ## Data: 7 official sources, 36 states and UTs
 
 | Table | Source | Period |
@@ -93,7 +106,7 @@ flowchart LR
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit |
 | `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
 | `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review |
-| `tests/` | 103 tests: data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `tests/` | 104 tests: data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Tested under chaos
 
@@ -111,7 +124,7 @@ two real bugs, both fixed and now covered by tests:
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 103 tests
+python -m pytest -q                  # 104 tests
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173

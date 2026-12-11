@@ -3,6 +3,7 @@
 venv/
 .ruff_cache/
 data/*.duckdb
+data/usage.sqlite
 __pycache__/
 .pytest_cache/
 frontend/node_modules/
@@ -21,3 +22,4 @@ data/raw/*
 !data/raw/17T_*.XLSX
 !data/raw/3.23.xlsx
 frontend/*.tsbuildinfo
+evals/review-feedback.md

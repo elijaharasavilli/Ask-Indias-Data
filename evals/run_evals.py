@@ -3,11 +3,15 @@
     python -m evals.run_evals              # run the agent on every question (needs AID_API_KEY)
     python -m evals.run_evals --only rice  # only questions whose id contains "rice"
     python -m evals.run_evals --check      # just check every golden query runs (no key needed)
+    python -m evals.run_evals --split holdout            # only the held-out questions (never tuned on)
+    python -m evals.run_evals --model gemini-3.6-flash   # one model only, no fallbacks (for a fair comparison)
+    python -m evals.compare                # table of every saved run: model, split, accuracy, speed
 
 Scoring ("execution accuracy"): run the golden SQL, take its result as the truth,
 and check that the agent's final table contains the same values:
   - every golden number appears in the agent's table (within 1%),
-  - every golden text value (e.g. a state name) appears, in the same order for rankings.
+  - every golden text value (e.g. a state name) appears, in the same order for rankings
+    (questions marked ordered: false, like "compare A and B", accept any order).
 Refuse questions pass when the agent says the data can't answer instead of giving a number.
 Results are printed and saved to evals/results/ as Markdown and JSON.
 """
@@ -27,7 +31,8 @@ from app.db import SafeDB
 
 HERE = Path(__file__).resolve().parent
 REFUSAL = re.compile(r"\b(not (available|included|in the data|have|cover)|no data|cannot|can't|does not (include|contain|have)|"
-                     r"isn't|is not (available|included|possible)|only (rice|government)|unable|not possible|doesn't)\b", re.I)
+                     r"isn't|is not (available|included|possible)|only (rice|government|contains?|has|have|includes?|covers?|gives?)|"
+                     r"no breakdown|not (a )?breakdown|not broken down|not split|unable|not possible|doesn't)\b", re.I)
 
 
 def load() -> list[dict]:
@@ -82,6 +87,9 @@ def score(item: dict, final: dict | None, db: SafeDB) -> tuple[bool, str]:
         if not any(close(g, x) for x in got_nums):
             return False, f"missing value {g:g}"
     want = _texts(gold)
+    if item.get("ordered") is False:  # "compare A and B": both must be there, in any order
+        missing = [w for w in want if w not in got_txt]
+        return (not missing, "match" if not missing else f"missing: {', '.join(missing)}")
     pos = -1
     for w in want:
         nxt = next((i for i in range(pos + 1, len(got_txt)) if got_txt[i] == w), None)
@@ -108,17 +116,30 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--split", choices=["all", "dev", "holdout"], default="all")
+    ap.add_argument("--model", default="", help="test this one model with no fallback or backup models")
+    ap.add_argument("--start-from", default="", help="skip questions before this id (to resume a stopped run)")
     args = ap.parse_args()
     db = SafeDB()
-    items = [i for i in load() if args.only in i["id"]]
+    items = [i for i in load() if args.only in i["id"] and args.split in ("all", i.get("split", "dev"))]
+    if args.start_from:
+        ids = [i["id"] for i in items]
+        if args.start_from not in ids:
+            raise SystemExit(f"No question with id {args.start_from}")
+        items = items[ids.index(args.start_from):]
     if args.check:
         probs = check_golden(db, items)
         print("\n".join(probs) or f"All {len(items)} golden queries OK.")
         raise SystemExit(1 if probs else 0)
 
+    if args.model:  # a fair comparison: every answer must come from this one model
+        os.environ["AID_MODEL"] = args.model
+        os.environ["AID_FALLBACK_MODELS"] = ""
+        os.environ.pop("AID_BACKUP_API_KEY", None)
     from app.agent import OpenAICompatible, run_agent
     model = OpenAICompatible()
-    results = []
+    model_name = args.model or os.environ.get("AID_MODEL", "gemini-3.8-flash") + " (+fallbacks)"
+    results, errors_in_row, stopped_at = [], 0, None
     for it in items:
         t0 = time.time()
         final, sql_calls, err = None, 0, ""
@@ -129,28 +150,56 @@ def main():
                 final = ev
             elif ev["type"] == "error":
                 err = ev["message"]
-        ok, why = score(it, final, db)
-        results.append({"id": it["id"], "category": it["category"], "pass": ok, "why": why if not err else f"{why}; {err}",
+        if err and final is None:
+            # the AI never answered (rate limit, quota, network): not a real result, and never a pass
+            ok, why = False, f"API ERROR: {err[:120]}"
+            errors_in_row += 1
+        else:
+            ok, why = score(it, final, db)
+            errors_in_row = 0
+        results.append({"id": it["id"], "split": it.get("split", "dev"), "category": it["category"], "pass": ok,
+                        "api_error": bool(err and final is None), "why": why if not err else f"{why}; {err}",
                         "seconds": round(time.time() - t0, 1), "sql_calls": sql_calls,
                         "answer": (final or {}).get("answer", ""), "sql": (final or {}).get("sql", "")})
-        print(f"{'PASS' if ok else 'FAIL'}  {it['id']:32s} {why}")
+        print(f"{'PASS' if ok else 'ERROR' if results[-1]['api_error'] else 'FAIL'}  {it['id']:32s} {why}")
+        if errors_in_row >= 3:
+            stopped_at = it["id"]
+            del results[-3:]  # those 3 never got an answer: leave them out so the score stays honest
+            first = items[items.index(it) - 2]["id"]
+            print("\nSTOPPED: the AI failed 3 times in a row (most likely the free daily limit).")
+            print(f"Resume later with:  python -m evals.run_evals --split {args.split} --start-from {first}")
+            break
         time.sleep(float(os.environ.get("AID_EVAL_PAUSE", "8")))  # free tiers allow only a few calls per minute
 
+    if not results:
+        raise SystemExit("No question got a real answer, so there is no score. Try again later.")
     n, p = len(results), sum(r["pass"] for r in results)
-    cats = {}
+    api_errors = sum(r["api_error"] for r in results)
+    cats, splits = {}, {}
     for r in results:
-        c = cats.setdefault(r["category"], [0, 0])
-        c[0] += r["pass"]
-        c[1] += 1
-    print(f"\nScore: {p}/{n} = {100 * p / n:.0f}%")
+        for key, table in ((r["category"], cats), (r["split"], splits)):
+            c = table.setdefault(key, [0, 0])
+            c[0] += r["pass"]
+            c[1] += 1
+    print(f"\nModel: {model_name}")
+    print(f"Score: {p}/{n} = {100 * p / n:.0f}%" + (f"   (stopped early at {stopped_at})" if stopped_at else ""))
+    if api_errors:
+        print(f"  {api_errors} of these got no reply from the AI (API errors), so they count as fails.")
+    for s, (a, b) in sorted(splits.items()):
+        print(f"  split {s:12s} {a}/{b}")
     for c, (a, b) in sorted(cats.items()):
         print(f"  {c:18s} {a}/{b}")
 
     out = HERE / "results"
     out.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-    (out / f"{stamp}.json").write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
-    md = [f"# AID eval {stamp}", "", f"**Score: {p}/{n} ({100 * p / n:.0f}%)**", "", "| Category | Passed |", "|---|---|"]
+    meta = {"model": model_name, "split": args.split, "date": stamp, "score": p, "total": n,
+            "api_errors": api_errors, "stopped_at": stopped_at}
+    (out / f"{stamp}.json").write_text(json.dumps({**meta, "results": results}, indent=2, ensure_ascii=False), encoding="utf-8")
+    md = [f"# AID eval {stamp}", "", f"Model: {model_name}", "", f"**Score: {p}/{n} ({100 * p / n:.0f}%)**", "",
+          "| Split | Passed |", "|---|---|"]
+    md += [f"| {s} | {a}/{b} |" for s, (a, b) in sorted(splits.items())]
+    md += ["", "| Category | Passed |", "|---|---|"]
     md += [f"| {c} | {a}/{b} |" for c, (a, b) in sorted(cats.items())]
     md += ["", "| Question | Result | Why | Time | SQL calls |", "|---|---|---|---|---|"]
     md += [f"| {r['id']} | {'✅' if r['pass'] else '❌'} | {r['why']} | {r['seconds']}s | {r['sql_calls']} |" for r in results]

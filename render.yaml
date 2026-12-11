@@ -11,6 +11,8 @@ services:
         sync: false
       - key: AID_BACKUP_API_KEY   # optional: free Groq key, used when Gemini is busy
         sync: false
+      - key: AID_USAGE_DB_URL     # optional: free Neon Postgres URL, keeps the usage log across restarts
+        sync: false
       - key: AID_MODEL
         value: gemini-3.8-flash
       - key: AID_RATE_PER_MIN

@@ -4,6 +4,8 @@ GET  /api/health     -> status, whether an AI key is configured
 GET  /api/examples   -> example questions for the UI chips
 GET  /api/tables     -> tables and row counts (for the "Data" panel)
 POST /api/ask        -> Server-Sent Events stream of agent steps, ending with the answer
+POST /api/feedback   -> thumbs up/down on an answer (by its qid)
+GET  /api/stats      -> public usage numbers: questions, answer rate, speed, thumbs (no question text)
 Static files from frontend/dist are served at / when present (one container for everything).
 """
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 from collections import defaultdict, deque
 from functools import lru_cache
 from pathlib import Path
@@ -19,13 +22,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.agent import OpenAICompatible, has_api_key, run_agent
 from app.cache import AnswerCache
 from app.catalog import TABLE_NOTES
 from app.db import SafeDB
 from app.demo import EXAMPLES, find_example, run_demo
+from app.usage import UsageLog
 
 app = FastAPI(title="Ask India's Data", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("AID_CORS", "http://localhost:5173").split(","),
@@ -33,6 +37,7 @@ app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("AID_CORS", "htt
 
 db = SafeDB()
 cache = AnswerCache()
+usage = UsageLog()
 RATE = int(os.environ.get("AID_RATE_PER_MIN", "10"))
 _hits: dict[str, deque] = defaultdict(deque)
 
@@ -58,6 +63,19 @@ class Turn(BaseModel):
 class Ask(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     history: list[Turn] = Field(default_factory=list, max_length=3)
+
+
+class Feedback(BaseModel):
+    qid: str = Field(min_length=32, max_length=32)
+    vote: str
+    note: str = Field(default="", max_length=300)
+
+    @field_validator("vote")
+    @classmethod
+    def up_or_down(cls, v: str) -> str:
+        if v not in ("up", "down"):
+            raise ValueError("vote must be up or down")
+        return v
 
 
 @app.get("/api/health")
@@ -126,25 +144,64 @@ def sse(events):
         yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
 
 
+def logged(events, question: str, mode: str, follow_up: bool, llm=None):
+    """Pass events through, tag the answer with a qid (for thumbs up/down), then log how it went."""
+    qid, started, sql_calls, ok, error = uuid.uuid4().hex, time.time(), 0, False, ""
+    try:
+        for ev in events:
+            t = ev.get("type")
+            if t == "sql":
+                sql_calls += 1
+            elif t == "error":
+                error = ev.get("message", "")
+            elif t == "answer":
+                ok = not (ev.get("table") or {}).get("error") and bool(ev.get("answer"))
+                ev = {**ev, "qid": qid}
+            yield ev
+    finally:  # also runs when the visitor closes the page mid-answer
+        model = getattr(llm, "model", "") if llm is not None and mode == "ai" else ""
+        usage.log_question(qid, question, mode, ok, error, round(time.time() - started, 2), sql_calls, model, follow_up)
+
+
 @app.post("/api/ask")
 def ask(body: Ask, request: Request):
     ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
     ex = None if body.history else find_example(body.question)
+    llm = None
     if ex:  # reviewed examples always work, even without a key, and cost nothing
-        stream = run_demo(ex, db)
+        stream, mode = run_demo(ex, db), "demo"
     elif not has_api_key():
-        stream = iter([{"type": "error", "message":
-                        "Free-form and follow-up questions need an AI key on the server. Try one of the example questions."}])
+        stream, mode = iter([{"type": "error", "message":
+                              "Free-form and follow-up questions need an AI key on the server. Try one of the example questions."}]), "no_key"
     elif not body.history and (hit := cache.get(body.question)) is not None:
-        stream = cache.replay(hit)  # asked before: instant, and costs no AI quota
+        stream, mode = cache.replay(hit), "cache"  # asked before: instant, and costs no AI quota
     elif rate_limited(ip):
         raise HTTPException(429, "Too many questions. Please wait a minute.")
     elif body.history:
-        stream = run_agent(body.question, db, OpenAICompatible(), [t.model_dump() for t in body.history])
+        llm = OpenAICompatible()
+        stream, mode = run_agent(body.question, db, llm, [t.model_dump() for t in body.history]), "ai"
     else:
-        stream = cache.record(body.question, run_agent(body.question, db, OpenAICompatible()))
+        llm = OpenAICompatible()
+        stream, mode = cache.record(body.question, run_agent(body.question, db, llm)), "ai"
+    stream = logged(stream, body.question, mode, bool(body.history), llm)
     return StreamingResponse(sse(stream), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.post("/api/feedback")
+def feedback(body: Feedback, request: Request):
+    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
+    if rate_limited("fb:" + ip):
+        raise HTTPException(429, "Too many votes. Please wait a minute.")
+    if not usage.known(body.qid):
+        raise HTTPException(404, "Unknown answer")
+    usage.give_feedback(body.qid, body.vote, body.note.strip())
+    return {"ok": True}
+
+
+@app.get("/api/stats")
+def stats():
+    return usage.stats()
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"

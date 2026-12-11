@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { ask, getJSON, type AgentEvent, type Example, type Health, type HistoryTurn, type Table } from "./api";
+import { ask, getJSON, sendFeedback, type AgentEvent, type Example, type Health, type HistoryTurn, type Table } from "./api";
 import Explorer, { type TableInfo } from "./Explorer";
 import { cell } from "./format";
 import Palette from "./Palette";
@@ -221,7 +221,7 @@ export default function App() {
 
       <footer>
         <span>Built by Elijah Arasavilli</span>
-        <span>Open data · honest answers</span>
+        <span>Open data · honest answers · questions are logged without names to improve AID</span>
       </footer>
 
       <Palette open={palette} onClose={() => setPalette(false)} examples={examples} onAsk={(x) => run(x)} aiOn={!!health?.ai} />
@@ -265,6 +265,7 @@ function AnswerView({ a, question }: { a: Answer; question: string }) {
           <button type="button" onClick={share}>Share link</button>
           {hasTable && <button type="button" onClick={download}>Download CSV</button>}
           {flash && <span className="flash" role="status">{flash}</span>}
+          {a.qid && <Vote qid={a.qid} />}
         </div>
       </div>
       {hasTable && (
@@ -314,6 +315,38 @@ function AnswerView({ a, question }: { a: Answer; question: string }) {
         </div>
       )}
     </>
+  );
+}
+
+/** Thumbs up/down under an answer. A thumbs down asks what was wrong (optional). */
+function Vote({ qid }: { qid: string }) {
+  const [state, setState] = useState<"idle" | "note" | "sent" | "error">("idle");
+  const [note, setNote] = useState("");
+  const [msg, setMsg] = useState("");
+  const send = async (vote: "up" | "down", text = "") => {
+    try {
+      await sendFeedback(qid, vote, text);
+      setState("sent");
+    } catch (e) {
+      setMsg((e as Error).message);
+      setState("error");
+    }
+  };
+  if (state === "sent") return <span className="vote flash" role="status">Thanks for the feedback</span>;
+  if (state === "error") return <span className="vote err" role="status">{msg}</span>;
+  if (state === "note")
+    return (
+      <form className="vote note" onSubmit={(e) => { e.preventDefault(); send("down", note.trim()); }}>
+        <input autoFocus maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What was wrong? (optional)" aria-label="What was wrong" />
+        <button type="submit">Send</button>
+      </form>
+    );
+  return (
+    <span className="vote">
+      <span className="vote-q">Right answer?</span>
+      <button type="button" aria-label="Yes, the answer is right" onClick={() => send("up")}>👍</button>
+      <button type="button" aria-label="No, the answer is wrong" onClick={() => setState("note")}>👎</button>
+    </span>
   );
 }
 

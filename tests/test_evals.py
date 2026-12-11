@@ -12,7 +12,13 @@ def test_golden_queries_run():
 
 def test_ids_unique_and_enough():
     raw = load()
-    assert len(raw) == len(items) >= 30
+    assert len(raw) == len(items) >= 100
+
+
+def test_splits_are_valid():
+    splits = [i.get("split", "dev") for i in load()]
+    assert set(splits) <= {"dev", "holdout"}
+    assert splits.count("dev") == 33 and splits.count("holdout") >= 60
 
 
 def final(rows, answer="x"):
@@ -66,3 +72,19 @@ def test_scorer_still_rejects_wrong_values():
     total = items["rice-india-total"]     # golden: 150.1 million tonnes
     assert score(total, final([["India", 150184.0]], "About 150.2 million tonnes."), db)[0]
     assert not score(total, final([["India", 135000.0]], "About 135 million tonnes."), db)[0]
+
+
+def test_comparison_accepts_any_order_but_not_wrong_values():
+    it = items["h-rice-ap-vs-tg-2024"]
+    gold = db.query(it["golden"]).rows
+    assert score(it, final(list(reversed(gold))), db)[0]
+    assert not score(it, final([[gold[0][0], gold[0][1]]]), db)[0]          # one state missing
+    assert not score(it, final([[r[0], r[1] * 1.3] for r in gold]), db)[0]  # wrong numbers
+
+
+def test_refusal_that_explains_the_missing_breakdown_counts():
+    it = items["h-trap-private-schools"]
+    said = ("The UDISE+ school data in AID only contains total school counts, not a breakdown by private "
+            "or government management. For Tamil Nadu, the total is 57,566 in 2025-26.")
+    assert score(it, {"answer": said, "table": {"rows": [["Tamil Nadu", 57566]]}}, db)[0]
+    assert not score(it, {"answer": "Tamil Nadu has 12,345 private schools.", "table": {"rows": [[12345]]}}, db)[0]

@@ -237,6 +237,11 @@ kbd { font: 500 10.5px var(--mono); color: var(--muted); border: 1px solid var(-
 .actions button { background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 999px; padding: 5px 12px; font: 500 11.5px var(--mono); transition: color 0.15s, border-color 0.15s; }
 .actions button:hover { color: var(--text); border-color: rgba(198,244,50,0.45); }
 .flash { font: 500 11.5px var(--mono); color: var(--lime); animation: rise 0.2s ease-out; }
+.vote { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 500 11.5px var(--mono); color: var(--muted); }
+.vote.err { color: #ff6b4a; }
+.vote button { padding: 4px 10px; }
+.vote.note input { background: transparent; border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 5px 12px; font: 500 11.5px var(--mono); width: 230px; max-width: 60vw; }
+.vote.note input:focus { outline: none; border-color: rgba(198,244,50,0.6); }
 
 /* metrics row */
 .metrics { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 12px; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }

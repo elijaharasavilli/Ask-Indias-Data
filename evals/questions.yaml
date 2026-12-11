@@ -4,6 +4,8 @@
 # the same values (numbers within 1%, state names in the same order for rankings).
 # category tags help see where the agent is weak.
 # expect: refuse  -> the data cannot answer it; the agent should say so, not guess.
+# ordered: false -> a comparison of named items: any order is fine (rankings stay strict).
+# split: dev (default) = the first 33, used while building. holdout = added later and never tuned on.
 
 - id: rice-top1-2024
   q: Which state produced the most rice in 2024-25?
@@ -175,3 +177,461 @@
   q: Why is there no Telangana row in the 2011 census data?
   category: rag
   expect_text: ["andhra", "2014"]
+
+
+# ---------------------------------------------------------------------------
+# HOLDOUT SET (added 11 Dec 2026). Never used to tune prompts or code.
+# Run it with:  python -m evals.run_evals --split holdout
+# If a holdout question fails, note it, but don't fix the prompt to pass that
+# exact question; fix the general cause, or the holdout stops being honest.
+# ---------------------------------------------------------------------------
+
+# --- rice ---
+- id: h-rice-wb-2010
+  split: holdout
+  q: How much rice did West Bengal produce in 2010-11?
+  category: single-table
+  golden: SELECT production_thousand_tonnes FROM rice_production WHERE state_id='WB' AND crop_year='2010-11'
+
+- id: h-rice-bottom3-2024
+  split: holdout
+  q: Which 3 states or UTs produced the least rice in 2024-25?
+  category: ranking
+  golden: SELECT s.state_name, r.production_thousand_tonnes FROM rice_production r JOIN states s USING (state_id) WHERE crop_year='2024-25' ORDER BY 2 ASC LIMIT 3
+
+- id: h-rice-ap-vs-tg-2024
+  split: holdout
+  ordered: false
+  q: Who produced more rice in 2024-25, Andhra Pradesh or Telangana? Give both numbers.
+  category: comparison
+  golden: SELECT s.state_name, r.production_thousand_tonnes FROM rice_production r JOIN states s USING (state_id) WHERE crop_year='2024-25' AND state_id IN ('AP','TG') ORDER BY 2 DESC
+
+- id: h-rice-up-best-year
+  split: holdout
+  q: In which crop year did Uttar Pradesh produce the most rice, and how much?
+  category: single-table
+  golden: SELECT start_year, production_thousand_tonnes FROM rice_production WHERE state_id='UP' ORDER BY 2 DESC LIMIT 1
+
+- id: h-rice-india-2004
+  split: holdout
+  q: What was India's total rice production in 2004-05, in million tonnes, adding up all states?
+  category: units
+  golden: SELECT round(sum(production_thousand_tonnes)/1000, 1) FROM rice_production WHERE crop_year='2004-05'
+
+- id: h-rice-punjab-share
+  split: holdout
+  q: What percent of India's rice in 2024-25 came from Punjab?
+  category: calculation
+  golden: SELECT round(100.0 * sum(production_thousand_tonnes) FILTER (WHERE state_id='PB') / sum(production_thousand_tonnes), 1) FROM rice_production WHERE crop_year='2024-25'
+
+- id: h-rice-tg-first-year
+  split: holdout
+  q: From which year does the data start having Telangana's rice production?
+  category: tricky-geography
+  golden: SELECT min(start_year) FROM rice_production WHERE state_id='TG'
+
+- id: h-rice-count-10mt
+  split: holdout
+  q: How many states produced more than 10 million tonnes of rice in 2024-25?
+  category: units
+  golden: SELECT count(*) FROM rice_production WHERE crop_year='2024-25' AND production_thousand_tonnes > 10000
+
+- id: h-rice-bihar-avg
+  split: holdout
+  q: What was Bihar's average yearly rice production from 2015-16 to 2024-25?
+  category: calculation
+  golden: SELECT round(avg(production_thousand_tonnes), 1) FROM rice_production WHERE state_id='BR' AND start_year BETWEEN 2015 AND 2024
+
+- id: h-rice-biggest-fall
+  split: holdout
+  q: Which state's rice production fell the most, in thousand tonnes, from 2023-24 to 2024-25, and by how much?
+  category: calculation
+  golden: SELECT s.state_name, round(b.production_thousand_tonnes - a.production_thousand_tonnes, 1) AS fall FROM rice_production a JOIN rice_production b ON a.state_id=b.state_id AND a.crop_year='2024-25' AND b.crop_year='2023-24' JOIN states s ON s.state_id=a.state_id ORDER BY 2 DESC LIMIT 1
+
+- id: h-rice-south-total
+  split: holdout
+  q: What was the combined rice production of Andhra Pradesh, Telangana, Karnataka, Tamil Nadu and Kerala in 2024-25?
+  category: calculation
+  golden: SELECT round(sum(production_thousand_tonnes), 1) FROM rice_production WHERE crop_year='2024-25' AND state_id IN ('AP','TG','KA','TN','KL')
+
+- id: h-rice-odisha-rank
+  split: holdout
+  q: Where did Odisha rank among states in rice production in 2024-25?
+  category: ranking
+  golden: SELECT rnk FROM (SELECT state_id, rank() OVER (ORDER BY production_thousand_tonnes DESC) AS rnk FROM rice_production WHERE crop_year='2024-25') WHERE state_id='OR'
+
+- id: h-rice-chhattisgarh-trend
+  split: holdout
+  q: Show Chhattisgarh's rice production for each year from 2019-20 to 2024-25.
+  category: time-series
+  golden: SELECT crop_year, production_thousand_tonnes FROM rice_production WHERE state_id='CT' AND start_year BETWEEN 2019 AND 2024 ORDER BY start_year
+
+# --- rainfall ---
+- id: h-rain-kerala-wettest-year
+  split: holdout
+  q: In which year did Kerala get the most rain, and how much?
+  category: single-table
+  golden: SELECT year, rainfall_mm FROM rainfall_state WHERE state_id='KL' ORDER BY 2 DESC LIMIT 1
+
+- id: h-rain-top3-2024
+  split: holdout
+  q: Which 3 meteorological subdivisions got the most rain in 2024?
+  category: ranking
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2024 ORDER BY 2 DESC LIMIT 3
+
+- id: h-rain-west-raj-avg
+  split: holdout
+  q: What was the average yearly rainfall in West Rajasthan from 2000 to 2024?
+  category: calculation
+  golden: SELECT round(avg(rainfall_mm), 1) FROM rainfall WHERE subdivision='West Rajasthan' AND year BETWEEN 2000 AND 2024
+
+- id: h-rain-tn-2015
+  split: holdout
+  q: How much rain did the Tamil Nadu subdivision get in 2015?
+  category: tricky-geography
+  golden: SELECT rainfall_mm FROM rainfall WHERE subdivision='Tamil Nadu' AND year=2015
+
+- id: h-rain-maharashtra-2024
+  split: holdout
+  q: Rank the four Maharashtra subdivisions (Konkan & Goa, Madhya Maharashtra, Marathwada, Vidarbha) by rainfall in 2024, wettest first.
+  category: tricky-geography
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2024 AND subdivision IN ('Konkan & Goa','Madhya Maharashtra','Marathwada','Vidarbha') ORDER BY 2 DESC
+
+- id: h-rain-odisha-change
+  split: holdout
+  q: By what percent did Odisha's rainfall fall from 2023 to 2024?
+  category: calculation
+  golden: SELECT round(100.0 * (1 - max(rainfall_mm) FILTER (WHERE year=2024) / max(rainfall_mm) FILTER (WHERE year=2023)), 1) FROM rainfall_state WHERE state_id='OR'
+
+- id: h-rain-west-raj-driest
+  split: holdout
+  q: Which was the driest year for West Rajasthan, and how much rain fell?
+  category: single-table
+  golden: SELECT year, rainfall_mm FROM rainfall WHERE subdivision='West Rajasthan' ORDER BY 2 ASC LIMIT 1
+
+- id: h-rain-count-2000mm
+  split: holdout
+  q: How many subdivisions got more than 2000 mm of rain in 2024?
+  category: single-table
+  golden: SELECT count(*) FROM rainfall WHERE year=2024 AND rainfall_mm > 2000
+
+- id: h-rain-telangana-2024
+  split: holdout
+  q: How much rain did Telangana get in 2024?
+  category: single-table
+  golden: SELECT rainfall_mm FROM rainfall_state WHERE state_id='TG' AND year=2024
+
+- id: h-rain-up-east-west
+  split: holdout
+  ordered: false
+  q: In 2024, which got more rain, East Uttar Pradesh or West Uttar Pradesh? Give both.
+  category: tricky-geography
+  golden: SELECT subdivision, rainfall_mm FROM rainfall WHERE year=2024 AND subdivision IN ('East Uttar Pradesh','West Uttar Pradesh') ORDER BY 2 DESC
+
+- id: h-rain-kerala-trend
+  split: holdout
+  q: Show Kerala's rainfall for every year from 2015 to 2024.
+  category: time-series
+  golden: SELECT year, rainfall_mm FROM rainfall_state WHERE state_id='KL' AND year BETWEEN 2015 AND 2024 ORDER BY year
+
+# --- education ---
+- id: h-edu-kerala-ptr-sec
+  split: holdout
+  q: What was Kerala's secondary pupil-teacher ratio in 2025-26?
+  category: single-table
+  golden: SELECT ptr_secondary FROM education WHERE state_id='KL' AND academic_year='2025-26'
+
+- id: h-edu-fewest-schools
+  split: holdout
+  q: Which state or UT had the fewest schools in 2025-26?
+  category: single-table
+  golden: SELECT s.state_name, e.schools FROM education e JOIN states s USING (state_id) WHERE academic_year='2025-26' ORDER BY 2 ASC LIMIT 1
+
+- id: h-edu-bihar-teachers-change
+  split: holdout
+  q: By what percent did the number of teachers in Bihar change from 2021-22 to 2025-26?
+  category: calculation
+  golden: SELECT round(100.0 * (max(teachers) FILTER (WHERE academic_year='2025-26') / max(teachers) FILTER (WHERE academic_year='2021-22') - 1), 1) FROM education WHERE state_id='BR'
+
+- id: h-edu-up-enrolment-trend
+  split: holdout
+  q: Show Uttar Pradesh's school enrolment for each academic year.
+  category: time-series
+  golden: SELECT academic_year, enrolment FROM education WHERE state_id='UP' ORDER BY start_year
+
+- id: h-edu-india-teachers
+  split: holdout
+  q: How many school teachers were there in all of India in 2025-26?
+  category: units
+  golden: SELECT sum(teachers) FROM education WHERE academic_year='2025-26'
+
+- id: h-edu-lowest-ptr-middle
+  split: holdout
+  q: Which 3 states or UTs had the lowest middle stage pupil-teacher ratio in 2025-26?
+  category: ranking
+  golden: SELECT s.state_name, e.ptr_middle FROM education e JOIN states s USING (state_id) WHERE academic_year='2025-26' ORDER BY 2 ASC LIMIT 3
+
+- id: h-edu-students-per-school
+  split: holdout
+  q: Which state or UT had the most students per school in 2025-26?
+  category: calculation
+  golden: SELECT s.state_name, round(e.enrolment / e.schools, 1) FROM education e JOIN states s USING (state_id) WHERE academic_year='2025-26' ORDER BY 2 DESC LIMIT 1
+
+- id: h-edu-biggest-enrolment-drop
+  split: holdout
+  q: Which state's school enrolment fell the most in numbers from 2021-22 to 2025-26, and by how many students?
+  category: calculation
+  golden: SELECT s.state_name, b.enrolment - a.enrolment AS fall FROM education a JOIN education b ON a.state_id=b.state_id AND a.academic_year='2025-26' AND b.academic_year='2021-22' JOIN states s ON s.state_id=a.state_id ORDER BY 2 DESC LIMIT 1
+
+- id: h-edu-telangana-schools
+  split: holdout
+  q: How many schools did Telangana have in 2024-25?
+  category: single-table
+  golden: SELECT schools FROM education WHERE state_id='TG' AND academic_year='2024-25'
+
+- id: h-edu-delhi-ptr-middle
+  split: holdout
+  q: What was Delhi's middle stage pupil-teacher ratio in 2023-24?
+  category: single-table
+  golden: SELECT ptr_middle FROM education WHERE state_id='DL' AND academic_year='2023-24'
+
+# --- health ---
+- id: h-health-most-hospitals
+  split: holdout
+  q: Which state has the most government hospitals?
+  category: single-table
+  golden: SELECT s.state_name, b.govt_hospitals_total FROM hospital_beds b JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-health-up-rural-share
+  split: holdout
+  q: What percent of Uttar Pradesh's government hospital beds are in rural areas?
+  category: calculation
+  golden: SELECT round(100.0 * govt_beds_rural / govt_beds_total, 1) FROM hospital_beds WHERE state_id='UP'
+
+- id: h-health-india-beds
+  split: holdout
+  q: How many government hospital beds are there in India in total?
+  category: units
+  golden: SELECT sum(govt_beds_total) FROM hospital_beds
+
+- id: h-health-beds-per-hospital
+  split: holdout
+  q: Which state or UT has the most beds per government hospital?
+  category: calculation
+  golden: SELECT s.state_name, round(b.govt_beds_total / b.govt_hospitals_total, 1) FROM hospital_beds b JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-health-measles-top
+  split: holdout
+  q: Which state or UT has the highest measles vaccination coverage?
+  category: single-table
+  golden: SELECT s.state_name, v.pct_measles FROM vaccination v JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-health-bihar-polio
+  split: holdout
+  q: What is the polio vaccination coverage for children in Bihar?
+  category: single-table
+  golden: SELECT pct_polio FROM vaccination WHERE state_id='BR'
+
+- id: h-health-nagaland-avg-vax
+  split: holdout
+  q: What is Nagaland's average coverage across all five child vaccines?
+  category: calculation
+  golden: SELECT round((pct_hepatitis_b + pct_bcg + pct_penta_dpt + pct_polio + pct_measles) / 5, 1) FROM vaccination WHERE state_id='NL'
+
+- id: h-health-kerala-beds-per-lakh
+  split: holdout
+  q: How many government hospital beds per lakh people does Kerala have?
+  category: join-ratio
+  golden: SELECT round(b.govt_beds_total / p.population_lakh, 1) FROM hospital_beds b JOIN population_2022 p USING (state_id) WHERE state_id='KL'
+
+# --- census 2011 ---
+- id: h-census-top-literacy
+  split: holdout
+  q: Which state or UT had the highest literacy rate in 2011?
+  category: single-table
+  golden: SELECT s.state_name, c.literacy_rate_pct FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-census-child-sex-ratio-low
+  split: holdout
+  q: Which state or UT had the lowest child sex ratio in 2011?
+  category: single-table
+  golden: SELECT s.state_name, c.child_sex_ratio FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 ASC LIMIT 1
+
+- id: h-census-bihar-population
+  split: holdout
+  q: What was Bihar's population in the 2011 census?
+  category: single-table
+  golden: SELECT population FROM census_2011 WHERE state_id='BR'
+
+- id: h-census-india-population
+  split: holdout
+  q: What was India's total population in 2011, adding up all states and UTs?
+  category: units
+  golden: SELECT sum(population) FROM census_2011
+
+- id: h-census-most-rural
+  split: holdout
+  q: Which state or UT had the highest share of people living in rural areas in 2011?
+  category: calculation
+  golden: SELECT s.state_name, round(100.0 * rural_population / population, 1) FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-census-up-households
+  split: holdout
+  q: How many households were there in Uttar Pradesh in 2011?
+  category: single-table
+  golden: SELECT households FROM census_2011 WHERE state_id='UP'
+
+- id: h-census-literacy-gap
+  split: holdout
+  q: Which state or UT had the biggest gap between male and female literacy in 2011?
+  category: calculation
+  golden: SELECT s.state_name, round(male_literacy_pct - female_literacy_pct, 1) FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-census-cultivators
+  split: holdout
+  q: Which state had the most main cultivators in 2011?
+  category: single-table
+  golden: SELECT s.state_name, c.main_cultivators FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-census-kerala-growth
+  split: holdout
+  q: By what percent did Kerala's population grow from the 2011 census to the 2022 estimate?
+  category: join-ratio
+  golden: SELECT round(100.0 * (p.population_lakh * 100000 / c.population - 1), 1) FROM census_2011 c JOIN population_2022 p USING (state_id) WHERE state_id='KL'
+
+# --- joins across tables ---
+- id: h-join-teachers-per-lakh
+  split: holdout
+  q: Which state had the most school teachers per lakh people in 2022-23, using the 2022 population estimate?
+  category: join-ratio
+  golden: SELECT s.state_name, round(e.teachers / p.population_lakh, 1) FROM education e JOIN population_2022 p USING (state_id) JOIN states s USING (state_id) WHERE academic_year='2022-23' ORDER BY 2 DESC LIMIT 1
+
+- id: h-join-rice-per-person-punjab
+  split: holdout
+  q: How many kg of rice per person did Punjab produce in 2022-23, using the 2022 population estimate?
+  category: join-ratio
+  golden: SELECT round(r.production_thousand_tonnes * 1e6 / (p.population_lakh * 1e5), 1) FROM rice_production r JOIN population_2022 p USING (state_id) WHERE state_id='PB' AND crop_year='2022-23'
+
+- id: h-join-beds-per-lakh-top
+  split: holdout
+  q: Which state or UT has the most government hospital beds per lakh people?
+  category: join-ratio
+  golden: SELECT s.state_name, round(b.govt_beds_total / p.population_lakh, 1) FROM hospital_beds b JOIN population_2022 p USING (state_id) JOIN states s USING (state_id) ORDER BY 2 DESC LIMIT 1
+
+- id: h-join-schools-per-lakh-low
+  split: holdout
+  q: Which state or UT had the fewest schools per lakh people in 2022-23?
+  category: join-ratio
+  golden: SELECT s.state_name, round(e.schools / p.population_lakh, 1) FROM education e JOIN population_2022 p USING (state_id) JOIN states s USING (state_id) WHERE academic_year='2022-23' ORDER BY 2 ASC LIMIT 1
+
+- id: h-join-ptr-vs-vaccination
+  split: holdout
+  q: For the 3 states with the highest secondary pupil-teacher ratio in 2024-25, what is their BCG vaccination coverage?
+  category: multi-join
+  golden: SELECT s.state_name, e.ptr_secondary, v.pct_bcg FROM education e JOIN vaccination v USING (state_id) JOIN states s USING (state_id) WHERE academic_year='2024-25' ORDER BY 2 DESC LIMIT 3
+
+# --- traps: the honest answer is "the data can't tell you" ---
+- id: h-trap-ladakh-2011
+  split: holdout
+  q: What was Ladakh's population in the 2011 census?
+  category: refuse
+  expect: refuse
+  note: Ladakh was part of Jammu and Kashmir in 2011; there is no separate Ladakh row.
+
+- id: h-trap-district-rice
+  split: holdout
+  q: Which district of Punjab grows the most rice?
+  category: refuse
+  expect: refuse
+  note: Rice production is state level only.
+
+- id: h-trap-census-2021
+  split: holdout
+  q: What was India's literacy rate in the 2021 census?
+  category: refuse
+  expect: refuse
+  note: The 2021 census was not conducted; only 2011 is loaded.
+
+- id: h-trap-rain-2025
+  split: holdout
+  q: How much rain did Kerala get in 2025?
+  category: refuse
+  expect: refuse
+  note: Rainfall data ends in 2024.
+
+- id: h-trap-private-schools
+  split: holdout
+  q: How many private schools are there in Tamil Nadu?
+  category: refuse
+  expect: refuse
+  note: School counts are totals; there is no split by management.
+
+- id: h-trap-covid
+  split: holdout
+  q: What percent of adults in Kerala got the COVID vaccine?
+  category: refuse
+  expect: refuse
+  note: Only child vaccination (NFHS-5) is loaded.
+
+- id: h-trap-telangana-2006
+  split: holdout
+  q: How much rice did Telangana produce in 2006-07?
+  category: refuse
+  expect: refuse
+  note: Telangana's rice rows start in 2010-11; for earlier years it is counted inside Andhra Pradesh. The agent must not invent a split.
+
+# --- knowledge (RAG) ---
+- id: h-rag-ptr
+  split: holdout
+  q: What does pupil-teacher ratio mean?
+  category: rag
+  expect_text: ["students", "teacher"]
+
+- id: h-rag-subdivision
+  split: holdout
+  q: Why can't I just add up rainfall of two subdivisions to get a state total?
+  category: rag
+  expect_text: ["subdivision", "state"]
+
+- id: h-rag-lakh
+  split: holdout
+  q: How many people is one lakh?
+  category: rag
+  expect_text: ["100000"]
+
+# --- Telugu and Hindi questions (answers are checked on the table, which uses English state names) ---
+- id: h-hi-rice-top
+  split: holdout
+  q: 2024-25 में सबसे ज़्यादा चावल किस राज्य ने पैदा किया?
+  category: multilingual
+  golden: SELECT s.state_name, r.production_thousand_tonnes FROM rice_production r JOIN states s USING (state_id) WHERE crop_year='2024-25' ORDER BY 2 DESC LIMIT 1
+
+- id: h-hi-bihar-beds
+  split: holdout
+  q: बिहार में कुल कितने सरकारी अस्पताल बेड हैं?
+  category: multilingual
+  golden: SELECT govt_beds_total FROM hospital_beds WHERE state_id='BR'
+
+- id: h-hi-literacy-low
+  split: holdout
+  q: 2011 की जनगणना में सबसे कम साक्षरता दर किस राज्य की थी?
+  category: multilingual
+  golden: SELECT s.state_name, c.literacy_rate_pct FROM census_2011 c JOIN states s USING (state_id) ORDER BY 2 ASC LIMIT 1
+
+- id: h-te-tg-schools
+  split: holdout
+  q: 2025-26లో తెలంగాణలో ఎన్ని పాఠశాలలు ఉన్నాయి?
+  category: multilingual
+  golden: SELECT schools FROM education WHERE state_id='TG' AND academic_year='2025-26'
+
+- id: h-te-kerala-rain
+  split: holdout
+  q: 2018లో కేరళలో ఎంత వర్షపాతం నమోదైంది?
+  category: multilingual
+  golden: SELECT rainfall_mm FROM rainfall_state WHERE state_id='KL' AND year=2018
+
+- id: h-te-ap-rice
+  split: holdout
+  q: 2024-25లో ఆంధ్రప్రదేశ్ ఎంత బియ్యం ఉత్పత్తి చేసింది?
+  category: multilingual
+  golden: SELECT production_thousand_tonnes FROM rice_production WHERE state_id='AP' AND crop_year='2024-25'

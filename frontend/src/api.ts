@@ -13,7 +13,7 @@ export type AgentEvent =
   | { type: "wait"; seconds: number; reason: string }
   | { type: "sql_error"; message: string }
   | { type: "error"; message: string }
-  | { type: "answer"; answer: string; sql: string; table: Table; chart: Chart; sources: Source[]; references?: Reference[]; seconds: number; mode?: string; cached?: boolean };
+  | { type: "answer"; answer: string; sql: string; table: Table; chart: Chart; sources: Source[]; references?: Reference[]; seconds: number; mode?: string; cached?: boolean; qid?: string };
 
 export type Example = { id: string; question: string };
 export type Health = { ok: boolean; ai: boolean; model: string | null };
@@ -52,4 +52,14 @@ export async function ask(question: string, onEvent: (e: AgentEvent) => void, si
       if (line) onEvent(JSON.parse(line.slice(6)));
     }
   }
+}
+
+/** Thumbs up or down on one answer. The note is optional and only sent with a thumbs down. */
+export async function sendFeedback(qid: string, vote: "up" | "down", note = "") {
+  const r = await fetch("/api/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ qid, vote, note: note.slice(0, 300) }),
+  });
+  if (!r.ok) throw new Error(r.status === 429 ? "Too many votes, try again in a minute." : "Could not send feedback.");
 }

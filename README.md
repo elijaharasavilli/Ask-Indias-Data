@@ -43,7 +43,8 @@ https://github.com/user-attachments/assets/5658906a-a618-40da-80e4-a5756cb7b308
 | Definitions get made up | Definitions, units and caveats live in a **knowledge base the agent searches (BM25 retrieval)**; cited passages are matched to real ones. |
 | "Confidently wrong" | It says when the data can't answer (wheat isn't loaded, private hospitals aren't covered, Telangana didn't exist in 2011). |
 | Free AI tiers are slow and rate-limited | Repeated questions come back **instantly from an answer cache** (no AI call); when a model is busy the agent **switches at once to another model or a second provider** (Gemini, then Groq, each with its own free quota), and only if all are busy waits with a **live countdown**. |
-| "Seems to work" | A **33-question benchmark** with hand-checked golden SQL, scored by execution accuracy, plus trap and RAG questions. |
+| "Seems to work" | A **105-question benchmark** with hand-checked golden SQL, scored by execution accuracy: 33 dev questions plus a **72-question holdout set the agent was never tuned on**, including trap, knowledge, and Hindi and Telugu questions. |
+| "Nobody knows how it does with real users" | Every question on the live site is logged (no names) with speed and errors, visitors can mark answers right or wrong, and wrong answers become new test questions. Public numbers: `/api/stats`. |
 
 ## Data: 7 official sources, 36 states and UTs
 
@@ -91,8 +92,8 @@ flowchart LR
 | `app/demo.py` | 7 reviewed examples that run with no API key |
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit |
 | `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
-| `evals/` | 33-question benchmark and runner |
-| `tests/` | 94 tests: data vs official figures, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review |
+| `tests/` | 103 tests: data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Tested under chaos
 
@@ -110,7 +111,7 @@ two real bugs, both fixed and now covered by tests:
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 94 tests
+python -m pytest -q                  # 103 tests
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173
@@ -118,7 +119,9 @@ cd frontend && npm install && npm run dev   # open http://localhost:5173
 
 No key? The seven example questions still run live on the real data (demo mode).
 
-**Benchmark the agent** (needs a key): `python -m evals.run_evals`. A Markdown report is saved to `evals/results/`.
+**Benchmark the agent** (needs a key): `python -m evals.run_evals --split holdout`. A Markdown report is saved to `evals/results/`.
+Compare models fairly (one model, no fallbacks): `python -m evals.run_evals --split holdout --model gemini-3.6-flash`, then `python -m evals.compare --save`.
+See what went wrong: `python -m evals.show_fails`. Turn visitor thumbs down into new test questions: `python -m evals.from_feedback`.
 
 **Docker:** `docker build -t aid . && docker run -p 8000:8000 --env-file .env aid`
 

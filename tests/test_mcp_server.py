@@ -44,7 +44,7 @@ def test_lists_all_tools_prompts_and_resources():
     tools, prompts, res, schema = anyio.run(go)
     assert set(tools) == {"list_datasets", "describe_dataset", "find_state", "run_sql", "compare_states",
                           "state_profile", "state_trend", "check_fact", "search_definitions", "make_chart",
-                          "about_server"}
+                          "about_server", "relate_metrics"}
     assert all(t.annotations and t.annotations.read_only_hint for t in tools.values())
     assert set(tools["compare_states"].input_schema["properties"]["metric"]["enum"]) == set(METRICS)
     assert prompts == {"state_report", "compare_two_states", "check_claim", "trend_story"}

@@ -143,7 +143,8 @@ def test_chart_tools_point_to_the_chart_app():
             html = await c.read_resource(CHART_URI)
             return tools, res, html
     tools, res, html = anyio.run(go)
-    for name in ("compare_states", "state_trend", "make_chart"):
+    for name in ("compare_states", "state_trend", "make_chart", "run_sql", "check_fact", "state_profile",
+                 "relate_metrics"):
         assert tools[name].meta["ui"]["resourceUri"] == CHART_URI
     assert res[CHART_URI].mime_type == "text/html;profile=mcp-app"
     text = html.contents[0].text
@@ -240,7 +241,7 @@ def test_mcp_served_by_the_website(site):
     assert init.json()["result"]["serverInfo"]["name"] == "india-data"
     tools = rpc(c, "tools/list", i=2)
     assert tools.status_code == 200, tools.text
-    assert len(tools.json()["result"]["tools"]) == 11
+    assert len(tools.json()["result"]["tools"]) == 12
     r = rpc(c, "tools/call", {"name": "find_state", "arguments": {"text": "తెలంగాణ"}}, i=3)
     assert r.json()["result"]["structuredContent"] == {"state_id": "TG", "state_name": "Telangana"}
     assert c.get("/api/health").status_code == 200  # the website still works next to /mcp
@@ -337,7 +338,7 @@ def test_build_mcpb_bundle(tmp_path, monkeypatch):
             "mcp_server/ui/chart.html", "app/db.py", "etl/states.py", "knowledge/definitions.md"} <= names
     m = json.loads(z.read("manifest.json"))
     assert m["manifest_version"] == "0.4" and m["version"] == VERSION and m["server"]["type"] == "uv"
-    assert len(m["tools"]) == 11 and all(t["description"] for t in m["tools"])
+    assert len(m["tools"]) == 12 and all(t["description"] for t in m["tools"])
     assert ">=3.11" in z.read("pyproject.toml").decode()  # duckdb 2 needs Python 3.11+
 
 

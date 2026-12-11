@@ -13,7 +13,12 @@
     --fg2: var(--color-text-secondary, light-dark(#5e5d59, #b8b6ae));
     --line: var(--color-border-primary, light-dark(#e3e1d9, #3a3a37));
     --accent: light-dark(#2b6cb0, #7cb3ec);
-    --radius: var(--border-radius-md, 10px);
+    --ref: light-dark(#b45309, #f6ad55);
+    --ok: light-dark(#2f855a, #68d391);
+    --bad: light-dark(#c53030, #fc8181);
+    --warn: light-dark(#b7791f, #f6c453);
+    --muted: light-dark(#718096, #a0aec0);
+    --empty: light-dark(#edf0f3, #333331);
     --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   }
   html[data-theme="light"] { color-scheme: light; }
@@ -23,11 +28,12 @@
   .card { padding: 14px 16px 12px; }
   h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
   .sub { color: var(--fg2); font-size: 12.5px; margin-bottom: 10px; }
-  .bar-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
   select, button {
     font: inherit; font-size: 12.5px; color: var(--fg); background: var(--bg2);
-    border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; cursor: pointer; max-width: 100%;
   }
+  select#metric { max-width: min(100%, 420px); text-overflow: ellipsis; }
   button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .spacer { flex: 1; }
@@ -35,12 +41,14 @@
   svg text { fill: var(--fg2); font: 12px var(--font); }
   svg .val { fill: var(--fg); font-weight: 500; }
   svg .grid { stroke: var(--line); stroke-width: 1; }
+  svg .refline { stroke: var(--ref); stroke-width: 1.6; stroke-dasharray: 5 4; }
+  svg text.reftext { fill: var(--ref); font-weight: 600; }
   .bar { transition: opacity .15s; }
   .dim:hover .bar:not(:hover) { opacity: .45; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 6px; font-size: 12.5px; }
   .legend button { background: none; border: 0; padding: 2px 0; display: inline-flex; gap: 6px; align-items: center; }
   .legend button[aria-pressed="false"] { opacity: .4; }
-  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
   .tip {
     position: fixed; pointer-events: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line);
     border-radius: 8px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.15);
@@ -48,21 +56,71 @@
   }
   .foot { color: var(--fg2); font-size: 12px; margin-top: 8px; }
   .foot a { color: inherit; }
-  .note { color: var(--fg2); font-size: 12px; margin-top: 4px; }
+  .note { color: var(--fg2); font-size: 12px; margin-top: 6px; }
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
-  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  .tablewrap { overflow-x: auto; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
   td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
   .empty { color: var(--fg2); padding: 24px 4px; text-align: center; }
   .busy { opacity: .55; pointer-events: none; }
+  /* map */
+  .mapwrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .tile { stroke: var(--bg); stroke-width: .06; cursor: default; }
+  .tile:hover { stroke: var(--fg); stroke-width: .08; }
+  svg text.tl { font-size: .28px; font-weight: 600; pointer-events: none; }
+  .scale { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg2); }
+  .scale .ramp { flex: 1; height: 8px; border-radius: 4px; max-width: 220px; }
+  /* profile card */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+  .fact { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: var(--bg2); }
+  .fact .k { color: var(--fg2); font-size: 12px; line-height: 1.3; min-height: 31px; }
+  .fact .v { font-size: 18px; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+  .fact .u { color: var(--fg2); font-size: 11.5px; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 1px 8px;
+           background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+  .meter { height: 5px; border-radius: 3px; background: var(--empty); margin-top: 6px; overflow: hidden; }
+  .meter i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+  .cmp { font-size: 11.5px; margin-top: 4px; }
+  .cmp.up { color: var(--ok); } .cmp.down { color: var(--bad); } .cmp.same { color: var(--fg2); }
+  /* fact-check card */
+  .verdict { display: flex; gap: 12px; align-items: center; margin: 4px 0 10px; }
+  .vbadge { font-size: 17px; font-weight: 800; letter-spacing: .5px; padding: 6px 14px; border-radius: 10px; color: #fff; flex: none; }
+  .vbadge.TRUE { background: #2f855a; } .vbadge.FALSE { background: #c53030; }
+  .vbadge.MOSTLY { background: #b7791f; } .vbadge.CANNOT { background: #718096; }
+  .claim { font-size: 15px; font-weight: 500; }
+  .claim small { display: block; color: var(--fg2); font-weight: 400; font-size: 12px; }
+  .why { font-size: 13.5px; margin: 6px 0; }
+  .stat { font-size: 13px; color: var(--fg); margin: -4px 0 8px; }
+  @media (max-width: 480px) {
+    .card { padding: 10px 10px 8px; }
+    h1 { font-size: 14px; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .fact .v { font-size: 16px; }
+    .vbadge { font-size: 15px; padding: 5px 10px; }
+  }
 </style>
 </head>
 <body>
-<div class="card" id="root"><div class="empty">Loading the chart…</div></div>
+<div class="card" id="root"><div class="empty">Loading…</div></div>
 <div class="tip" id="tip" role="tooltip"></div>
 <script>
 (() => {
   "use strict";
   const PALETTE = ["#2b6cb0", "#d97706", "#2f855a", "#c53030", "#6b46c1", "#0f766e", "#b83280", "#4a5568"];
+  // Tile map: one square per state/UT, placed roughly where it is (same layout as the AID website).
+  const TILES = [["JK",2,0],["LA",3,0],["PB",2,1],["HP",3,1],["CH",2,2],["HR",3,2],["UT",4,2],["AR",8,2],
+    ["RJ",2,3],["DL",3,3],["UP",4,3],["BR",5,3],["SK",6,3],["AS",7,3],["NL",8,3],["GJ",1,4],["MP",3,4],["CT",4,4],
+    ["JH",5,4],["WB",6,4],["ML",7,4],["MN",8,4],["DH",1,5],["MH",2,5],["TG",3,5],["OR",5,5],["TR",7,5],["MZ",8,5],
+    ["GA",2,6],["KA",3,6],["AP",4,6],["LD",1,7],["KL",3,7],["TN",4,7],["PY",5,7],["AN",7,7]];
+  const NAMES = {AN:"Andaman and Nicobar Islands",AP:"Andhra Pradesh",AR:"Arunachal Pradesh",AS:"Assam",BR:"Bihar",
+    CH:"Chandigarh",CT:"Chhattisgarh",DH:"Dadra and Nagar Haveli and Daman and Diu",DL:"Delhi",GA:"Goa",GJ:"Gujarat",
+    HP:"Himachal Pradesh",HR:"Haryana",JH:"Jharkhand",JK:"Jammu and Kashmir",KA:"Karnataka",KL:"Kerala",LA:"Ladakh",
+    LD:"Lakshadweep",MH:"Maharashtra",ML:"Meghalaya",MN:"Manipur",MP:"Madhya Pradesh",MZ:"Mizoram",NL:"Nagaland",
+    OR:"Odisha",PB:"Punjab",PY:"Puducherry",RJ:"Rajasthan",SK:"Sikkim",TG:"Telangana",TN:"Tamil Nadu",TR:"Tripura",
+    UP:"Uttar Pradesh",UT:"Uttarakhand",WB:"West Bengal"};
+  const key = (s) => String(s).toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, "");
+  const CODE = new Map(Object.entries(NAMES).flatMap(([c, n]) => [[key(n), c], [key(c), c]]));
+
   const root = document.getElementById("root");
   const tip = document.getElementById("tip");
   const pending = new Map();
@@ -84,7 +142,7 @@
     if (ev.source !== window.parent) return;
     const m = ev.data;
     if (!m || m.jsonrpc !== "2.0") return;
-    if (m.id !== undefined && !m.method) {            // a response to our request
+    if (m.id !== undefined && !m.method) {
       const p = pending.get(m.id);
       if (p) { pending.delete(m.id); m.error ? p.reject(m.error) : p.resolve(m.result); }
       return;
@@ -94,7 +152,7 @@
       case "ui/notifications/tool-result": onResult(m.params); break;
       case "ui/notifications/tool-cancelled": if (!data) setEmpty("Cancelled."); break;
       case "ui/notifications/host-context-changed": applyHost(m.params); break;
-      default: if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} }); // ping, teardown...
+      default: if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} });
     }
   });
 
@@ -113,14 +171,17 @@
       const t = (result.content || []).map(c => c.text || "").join(" ");
       return setEmpty(t || "The tool returned an error.");
     }
-    if (!sc || !sc.chart) return setEmpty("No chart in this result.");
-    data = sc; hidden = new Set(); render();
+    if (!sc || !sc.chart) return setEmpty("Nothing to draw for this result.");
+    data = sc; hidden = new Set();
+    view = sc.chart.kind === "table" ? "table" : "chart";
+    render();
   }
 
   // ---------- helpers ----------
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   function fmt(v) {
     if (v === null || v === undefined || Number.isNaN(v)) return "–";
+    if (typeof v !== "number") return esc(v);
     const a = Math.abs(v);
     if (a >= 1e7) return (v / 1e7).toFixed(2).replace(/\.?0+$/, "") + " cr";
     if (a >= 1e5) return (v / 1e5).toFixed(2).replace(/\.?0+$/, "") + " lakh";
@@ -139,10 +200,20 @@
     tip.style.top = Math.max(4, Math.min(y - h - 10, innerHeight - h - 4)) + "px";
   }
   function hideTip() { tip.style.opacity = 0; }
+  function tipOn(el, html) {
+    el.addEventListener("mousemove", e => showTip(html, e.clientX, e.clientY));
+    el.addEventListener("mouseleave", hideTip);
+    el.addEventListener("touchstart", e => { const t = e.touches[0]; showTip(html, t.clientX, t.clientY); }, { passive: true });
+  }
+  const narrow = () => (document.body.clientWidth || 600) < 480;
+  const sourcesHtml = (c) => (c.sources || []).map(s => `Source: ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>` : esc(s.title)}`).join("<br>");
+  const codeOf = (p) => p.id || CODE.get(key(p.x));
 
   // ---------- rendering ----------
   function render() {
     const c = data.chart;
+    if (c.kind === "profile") return renderProfile(c);
+    if (c.kind === "factcheck") return renderFact(c);
     const sw = c.switch;
     let controls = "";
     if (sw) {
@@ -152,97 +223,131 @@
         `<option value="${n}"${n === sw.top ? " selected" : ""}>${n === 36 ? "All states" : "Top " + n}</option>`).join("") + `</select>` +
         `<select id="order" aria-label="Order"><option value="highest"${sw.order === "highest" ? " selected" : ""}>Highest first</option>` +
         `<option value="lowest"${sw.order === "lowest" ? " selected" : ""}>Lowest first</option></select>`;
+      if (sw.partner) controls += `<button id="pp" title="Switch between totals and per-person numbers">${esc(sw.partner_label)}</button>`;
     }
+    const views = [["chart", "Chart"]];
+    if (c.kind === "table") views.length = 0;
+    if (c.map) views.push(["map", "Map"]);
+    views.push(["table", "Table"]);
     root.innerHTML = `
       <h1>${esc(c.title)}</h1>
       <div class="sub">${esc(c.unit ? "Unit: " + c.unit : "")}${c.period ? " · " + esc(c.period) : ""}</div>
-      <div class="bar-row">${controls}<span class="spacer"></span>
-        <button id="vchart" aria-pressed="${view === "chart"}">Chart</button>
-        <button id="vtable" aria-pressed="${view === "table"}">Table</button>
+      ${c.stat ? `<div class="stat">${esc(c.stat)}</div>` : ""}
+      <div class="row">${controls}<span class="spacer"></span>
+        ${views.map(([v, l]) => `<button data-view="${v}" aria-pressed="${view === v}">${l}</button>`).join("")}
         <button id="copy" title="Copy the data as CSV">Copy CSV</button></div>
       <div id="body"></div>
       ${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}
-      <div class="foot">${(c.sources || []).map(s => `Source: ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>` : esc(s.title)}`).join("<br>")}</div>`;
+      <div class="foot">${sourcesHtml(c)}</div>`;
     const body = document.getElementById("body");
-    if (view === "table") body.innerHTML = tableHtml(c);
+    if (view === "table" || c.kind === "table") body.innerHTML = tableHtml(c);
+    else if (view === "map" && c.map) drawMap(body, c);
     else if (c.kind === "line") drawLine(body, c);
+    else if (c.kind === "scatter") drawScatter(body, c);
     else drawBars(body, c);
-    document.getElementById("vchart").onclick = () => { view = "chart"; render(); };
-    document.getElementById("vtable").onclick = () => { view = "table"; render(); };
+    root.querySelectorAll("[data-view]").forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
     document.getElementById("copy").onclick = copyCsv;
     if (sw) {
-      const go = () => switchMetric(document.getElementById("metric").value,
+      const go = (metric) => switchMetric(metric || document.getElementById("metric").value,
         +(document.getElementById("top")?.value || sw.top), document.getElementById("order")?.value || sw.order);
-      document.getElementById("metric").onchange = go;
-      document.getElementById("top") && (document.getElementById("top").onchange = go);
-      document.getElementById("order") && (document.getElementById("order").onchange = go);
+      document.getElementById("metric").onchange = () => go();
+      document.getElementById("top") && (document.getElementById("top").onchange = () => go());
+      document.getElementById("order") && (document.getElementById("order").onchange = () => go());
+      document.getElementById("pp") && (document.getElementById("pp").onclick = () => go(sw.partner));
     }
     sizeChanged();
   }
 
-  function tableHtml(c) {
+  function rowsOf(c) {
+    if (c.columns && c.rows) return { cols: c.columns, rows: c.rows };
+    if (c.kind === "scatter") return { cols: ["State", c.x_label, c.y_label], rows: c.points.map(p => [p.label, p.x, p.y]) };
     if (c.kind === "line") {
       const xs = [...new Set(c.series.flatMap(s => s.points.map(p => p.x)))];
-      return `<table><thead><tr><th>Period</th>${c.series.map(s => `<th class="n">${esc(s.name)}</th>`).join("")}</tr></thead><tbody>` +
-        xs.map(x => `<tr><td>${esc(x)}</td>${c.series.map(s => { const p = s.points.find(q => q.x === x); return `<td class="n">${p ? fmt(p.y) : "–"}</td>`; }).join("")}</tr>`).join("") +
-        `</tbody></table>`;
+      return { cols: ["Period", ...c.series.map(s => s.name)],
+               rows: xs.map(x => [x, ...c.series.map(s => { const p = s.points.find(q => q.x === x); return p ? p.y : null; })]) };
     }
-    const pts = c.series[0].points;
-    return `<table><thead><tr><th>#</th><th>State</th><th class="n">${esc(c.unit || "Value")}</th></tr></thead><tbody>` +
-      pts.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.x)}</td><td class="n">${fmt(p.y)}</td></tr>`).join("") + `</tbody></table>`;
+    return { cols: ["#", "State", c.unit || "Value"], rows: c.series[0].points.map((p, i) => [i + 1, p.x, p.y]) };
   }
-
+  function tableHtml(c) {
+    const { cols, rows } = rowsOf(c);
+    if (!rows.length) return `<div class="empty">No rows.</div>`;
+    const num = cols.map((_, i) => rows.every(r => r[i] === null || typeof r[i] === "number"));
+    return `<div class="tablewrap"><table><thead><tr>${cols.map((h, i) => `<th${num[i] ? ' class="n"' : ""}>${esc(h)}</th>`).join("")}</tr></thead><tbody>` +
+      rows.map(r => `<tr>${r.map((v, i) => `<td${num[i] ? ' class="n"' : ""}>${num[i] ? fmt(v) : esc(v)}</td>`).join("")}</tr>`).join("") +
+      `</tbody></table></div>`;
+  }
   function csv(c) {
-    const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
-    if (c.kind === "line") {
-      const xs = [...new Set(c.series.flatMap(s => s.points.map(p => p.x)))];
-      return ["period," + c.series.map(s => q(s.name)).join(",")].concat(xs.map(x =>
-        q(x) + "," + c.series.map(s => (s.points.find(p => p.x === x) || {}).y ?? "").join(","))).join("\n");
-    }
-    return ["state," + q(c.unit || "value")].concat(c.series[0].points.map(p => q(p.x) + "," + p.y)).join("\n");
+    const q = (s) => `"${String(s ?? "").replace(/"/g, '""')}"`;
+    const { cols, rows } = c.kind === "profile"
+      ? { cols: ["metric", "value", "unit", "period", "rank"], rows: c.facts.map(f => [f.label, f.value, f.unit, f.period, f.rank]) }
+      : rowsOf(c);
+    return [cols.map(q).join(",")].concat(rows.map(r => r.map(v => typeof v === "number" ? v : q(v)).join(","))).join("\n");
   }
   async function copyCsv() {
     const text = csv(data.chart), btn = document.getElementById("copy");
     try { await navigator.clipboard.writeText(text); btn.textContent = "Copied ✓"; }
-    catch { view = "table"; render(); const pre = document.createElement("textarea");
-      pre.value = text; pre.rows = 6; pre.style.width = "100%"; document.getElementById("body").appendChild(pre); pre.select(); sizeChanged(); }
+    catch { const pre = document.createElement("textarea");
+      pre.value = text; pre.rows = 6; pre.style.width = "100%"; root.appendChild(pre); pre.select(); sizeChanged(); }
     setTimeout(() => { const b = document.getElementById("copy"); if (b) b.textContent = "Copy CSV"; }, 1500);
   }
 
-  function drawBars(el, c) {
-    const pts = c.series[0].points;
+  function drawBars(el, c, pts0) {
+    const pts = pts0 || c.series[0].points;
     if (!pts.length) { el.innerHTML = `<div class="empty">No data.</div>`; return; }
-    const W = Math.max(320, el.clientWidth || 560), rowH = 26, labelW = Math.min(190, W * 0.34), padR = 70;
-    const H = pts.length * rowH + 22, max = niceMax(Math.max(...pts.map(p => p.y), 0)), plotW = W - labelW - padR;
+    const W = Math.max(300, el.clientWidth || 560), rowH = 26, labelW = Math.min(narrow() ? 110 : 190, W * 0.34), padR = 64;
+    const ref = c.reference;
+    const top = ref ? 16 : 0, H = top + pts.length * rowH + 22;
+    const max = niceMax(Math.max(...pts.map(p => p.y), ref ? ref.value : 0, 0)), plotW = W - labelW - padR;
     const x = (v) => labelW + (Math.max(v, 0) / max) * plotW;
+    const short = (s) => { s = String(s); const n = narrow() ? 14 : 28; return s.length > n ? s.slice(0, n - 1) + "…" : s; };
     let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title)}"><g class="dim">`;
     for (let i = 0; i <= 4; i++) { const gx = labelW + plotW * i / 4;
-      s += `<line class="grid" x1="${gx}" x2="${gx}" y1="0" y2="${H - 20}"/><text x="${gx}" y="${H - 4}" text-anchor="middle">${fmt(max * i / 4)}</text>`; }
+      s += `<line class="grid" x1="${gx}" x2="${gx}" y1="${top}" y2="${H - 20}"/><text x="${gx}" y="${H - 4}" text-anchor="middle">${fmt(max * i / 4)}</text>`; }
     pts.forEach((p, i) => {
-      const y = i * rowH + 4, hl = c.highlight && c.highlight.includes(p.x);
-      s += `<text x="${labelW - 8}" y="${y + 15}" text-anchor="end"${hl ? ' class="val"' : ""}>${esc(p.x)}</text>` +
+      const y = top + i * rowH + 4, hl = (c.highlight || []).includes(p.x);
+      s += `<text x="${labelW - 8}" y="${y + 15}" text-anchor="end"${hl ? ' class="val"' : ""}>${esc(short(p.x))}</text>` +
         `<rect class="bar" data-i="${i}" x="${labelW}" y="${y}" width="${Math.max(1, x(p.y) - labelW)}" height="${rowH - 8}" rx="4" fill="${hl ? PALETTE[1] : PALETTE[0]}"/>` +
         `<text class="val" x="${x(p.y) + 6}" y="${y + 14}">${fmt(p.y)}</text>`;
     });
+    if (ref) { const rx = x(ref.value);
+      s += `<line class="refline" x1="${rx}" x2="${rx}" y1="${top - 2}" y2="${H - 20}"/>` +
+        `<text class="reftext" x="${rx}" y="${top - 5}" text-anchor="${rx > W - 120 ? "end" : "middle"}">${esc(ref.label)}: ${fmt(ref.value)}</text>`; }
     el.innerHTML = s + `</g></svg>`;
-    el.querySelectorAll(".bar").forEach(r => {
-      const p = pts[+r.dataset.i];
-      r.addEventListener("mousemove", e => showTip(`<b>${esc(p.x)}</b><br>${fmt(p.y)} ${esc(c.unit || "")}` +
-        (p.rank ? `<br>Rank ${p.rank}` : "") + (p.period ? `<br>${esc(p.period)}` : ""), e.clientX, e.clientY));
-      r.addEventListener("mouseleave", hideTip);
-    });
+    el.querySelectorAll(".bar").forEach(r => { const p = pts[+r.dataset.i];
+      tipOn(r, `<b>${esc(p.x)}</b><br>${fmt(p.y)} ${esc(c.unit || "")}` + (p.period ? `<br>${esc(p.period)}` : "") +
+        (ref ? `<br>${p.y > ref.value ? "Above" : p.y < ref.value ? "Below" : "Equal to"} ${esc(ref.label)} (${fmt(ref.value)})` : "")); });
+  }
+
+  function drawMap(el, c) {
+    const vals = new Map();
+    for (const p of c.series[0].points) { const code = codeOf(p); if (code && typeof p.y === "number") vals.set(code, p); }
+    const nums = [...vals.values()].map(p => p.y);
+    if (!nums.length) { el.innerHTML = `<div class="empty">No state data to map.</div>`; return; }
+    const lo = Math.min(...nums), hi = Math.max(...nums);
+    const col = (v) => { const t = hi === lo ? 1 : (v - lo) / (hi - lo); return `color-mix(in srgb, var(--accent) ${Math.round(18 + 82 * t)}%, var(--bg))`; };
+    let s = `<div class="mapwrap"><svg viewBox="-0.1 -0.1 9.2 8.2" role="img" aria-label="India tile map of ${esc(c.title)}" style="max-width:520px;margin:auto">`;
+    for (const [code, cx, cy] of TILES) {
+      const p = vals.get(code);
+      s += `<rect class="tile" data-c="${code}" x="${cx}" y="${cy}" width=".94" height=".94" rx=".14" fill="${p ? col(p.y) : "var(--empty)"}"/>` +
+        `<text class="tl" x="${cx + .47}" y="${cy + .56}" text-anchor="middle" style="fill:${p && (hi === lo || (p.y - lo) / (hi - lo) > .55) ? "#fff" : "var(--fg2)"}">${code}</text>`;
+    }
+    s += `</svg><div class="scale"><span>${fmt(lo)}</span><span class="ramp" style="background:linear-gradient(90deg, color-mix(in srgb, var(--accent) 18%, var(--bg)), var(--accent))"></span><span>${fmt(hi)}</span>` +
+      `<span>${esc(c.unit || "")} · grey = not shown or no data</span></div></div>`;
+    el.innerHTML = s;
+    el.querySelectorAll(".tile").forEach(t => { const code = t.dataset.c, p = vals.get(code);
+      tipOn(t, `<b>${esc(NAMES[code])}</b><br>` + (p ? `${fmt(p.y)} ${esc(c.unit || "")}` + (p.rank ? `<br>#${p.rank} in this chart` : "") : "Not in this chart")); });
   }
 
   function drawLine(el, c) {
-    const series = c.series.map((s, i) => ({ ...s, color: PALETTE[i % PALETTE.length] }));
+    const series = c.series.map((s, i) => ({ ...s, color: s.reference ? "var(--ref)" : PALETTE[i % PALETTE.length] }));
     const xs = [...new Set(series.flatMap(s => s.points.map(p => p.x)))];
     xs.sort((a, b) => { const ya = parseInt(a), yb = parseInt(b); return (isNaN(ya) || isNaN(yb)) ? 0 : ya - yb; });
     const legend = series.length > 1 ? `<div class="legend">` + series.map((s, i) =>
-      `<button data-s="${i}" aria-pressed="${!hidden.has(i)}"><span class="sw" style="background:${s.color}"></span>${esc(s.name)}</button>`).join("") + `</div>` : "";
+      `<button data-s="${i}" aria-pressed="${!hidden.has(i)}"><span class="sw" style="background:${s.color}"></span>${esc(s.name)}${s.reference ? " (dashed)" : ""}</button>`).join("") + `</div>` : "";
     const shown = series.filter((_, i) => !hidden.has(i));
     const vals = shown.flatMap(s => s.points.map(p => p.y));
-    if (!vals.length) { el.innerHTML = legend + `<div class="empty">Pick a state above.</div>`; bindLegend(el); return; }
-    const W = Math.max(320, el.clientWidth || 560), H = 260, L = 64, R = 14, T = 10, B = 34;
+    if (!vals.length) { el.innerHTML = legend + `<div class="empty">Pick a line above.</div>`; bindLegend(el); return; }
+    const W = Math.max(300, el.clientWidth || 560), H = narrow() ? 220 : 260, L = narrow() ? 48 : 64, R = 14, T = 10, B = 34;
     let lo = Math.min(...vals), hi = Math.max(...vals);
     if (c.zero !== false) lo = Math.min(0, lo);
     const max = niceMax(hi), min = lo < 0 ? -niceMax(-lo) : 0;
@@ -252,33 +357,98 @@
     for (let i = 0; i <= 4; i++) { const v = min + (max - min) * i / 4, y = py(v);
       s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`; }
     const step = Math.ceil(xs.length / Math.max(2, Math.floor((W - L - R) / 70)));
-    const last = xs.length - 1;  // always label the last year; skip a regular label that would touch it
+    const last = xs.length - 1;
     xs.forEach((x, i) => { if ((i % step === 0 && px(last) - px(i) >= 64) || i === last)
       s += `<text x="${px(i)}" y="${H - 12}" text-anchor="middle">${esc(x)}</text>`; });
     series.forEach((ser, si) => {
       if (hidden.has(si)) return;
       const d = ser.points.map(p => [px(xs.indexOf(p.x)), py(p.y)]);
-      s += `<polyline fill="none" stroke="${ser.color}" stroke-width="2.4" stroke-linejoin="round" points="${d.map(q => q.join(",")).join(" ")}"/>`;
+      s += `<polyline fill="none" stroke="${ser.color}" stroke-width="${ser.reference ? 2 : 2.4}"${ser.reference ? ' stroke-dasharray="6 4"' : ""} stroke-linejoin="round" points="${d.map(q => q.join(",")).join(" ")}"/>`;
       if (d.length <= 30) d.forEach(q => s += `<circle cx="${q[0]}" cy="${q[1]}" r="3" fill="${ser.color}"/>`);
     });
     s += `<line id="cross" class="grid" x1="0" x2="0" y1="${T}" y2="${H - B}" style="opacity:0;stroke-dasharray:3 3"/>` +
       `<rect id="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`;
     el.innerHTML = legend + s;
     bindLegend(el);
-    const svg = el.querySelector("svg"), cross = el.querySelector("#cross");
-    el.querySelector("#hit").addEventListener("mousemove", (e) => {
-      const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) * (W / r.width);
+    const svg = el.querySelector("svg"), cross = el.querySelector("#cross"), hit = el.querySelector("#hit");
+    const at = (cx, cy) => {
+      const r = svg.getBoundingClientRect(), mx = (cx - r.left) * (W / r.width);
       let i = Math.round((mx - L) / ((W - L - R) / Math.max(1, xs.length - 1))); i = Math.max(0, Math.min(xs.length - 1, i));
       cross.setAttribute("x1", px(i)); cross.setAttribute("x2", px(i)); cross.style.opacity = 1;
       const rows = series.map((ser, si) => { if (hidden.has(si)) return ""; const p = ser.points.find(q => q.x === xs[i]);
         return p ? `<span class="sw" style="background:${ser.color}"></span> ${esc(ser.name)}: <b>${fmt(p.y)}</b><br>` : ""; }).join("");
-      showTip(`<b>${esc(xs[i])}</b><br>${rows}<span style="opacity:.7">${esc(c.unit || "")}</span>`, e.clientX, e.clientY);
-    });
-    el.querySelector("#hit").addEventListener("mouseleave", () => { cross.style.opacity = 0; hideTip(); });
+      showTip(`<b>${esc(xs[i])}</b><br>${rows}<span style="opacity:.7">${esc(c.unit || "")}</span>`, cx, cy);
+    };
+    hit.addEventListener("mousemove", e => at(e.clientX, e.clientY));
+    hit.addEventListener("touchstart", e => { const t = e.touches[0]; at(t.clientX, t.clientY); }, { passive: true });
+    hit.addEventListener("mouseleave", () => { cross.style.opacity = 0; hideTip(); });
   }
   function bindLegend(el) {
     el.querySelectorAll(".legend button").forEach(b => b.onclick = () => {
       const i = +b.dataset.s; hidden.has(i) ? hidden.delete(i) : hidden.add(i); render(); });
+  }
+
+  function ticks(lo, hi, n) {  // round axis numbers: 0, 25, 50... instead of 0.63, 96.2...
+    const raw = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(raw || 1))), f = raw / p;
+    const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+    const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    return out;
+  }
+  function drawScatter(el, c) {
+    const pts = c.points;
+    if (!pts.length) { el.innerHTML = `<div class="empty">No data.</div>`; return; }
+    const W = Math.max(300, el.clientWidth || 560), H = narrow() ? 260 : 300, L = narrow() ? 48 : 60, R = 14, T = 10, B = 40;
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const pad = (a, b) => (b - a) * 0.06 || 1;
+    const x0 = Math.min(...xs) - pad(Math.min(...xs), Math.max(...xs)), x1 = Math.max(...xs) + pad(Math.min(...xs), Math.max(...xs));
+    const y0 = Math.min(...ys) - pad(Math.min(...ys), Math.max(...ys)), y1 = Math.max(...ys) + pad(Math.min(...ys), Math.max(...ys));
+    const px = (v) => L + (v - x0) / (x1 - x0) * (W - L - R), py = (v) => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title)}">`;
+    for (const yv of ticks(y0, y1, 4))
+      s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${py(yv)}" y2="${py(yv)}"/><text x="${L - 6}" y="${py(yv) + 4}" text-anchor="end">${fmt(yv)}</text>`;
+    for (const xv of ticks(x0, x1, narrow() ? 3 : 5)) s += `<text x="${px(xv)}" y="${H - 22}" text-anchor="middle">${fmt(xv)}</text>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(c.x_label)}</text>`;
+    if (c.fit) { const a = c.fit.slope, b = c.fit.intercept;
+      s += `<line class="refline" x1="${px(x0)}" y1="${py(a * x0 + b)}" x2="${px(x1)}" y2="${py(a * x1 + b)}"/>`; }
+    pts.forEach((p, i) => s += `<circle class="bar" data-i="${i}" cx="${px(p.x)}" cy="${py(p.y)}" r="5.5" fill="${PALETTE[0]}" fill-opacity=".8"/>`);
+    el.innerHTML = `<div class="sub" style="margin:0 0 4px">↑ ${esc(c.y_label)}</div>` + s + `</svg>`;
+    el.querySelectorAll("circle.bar").forEach(cn => { const p = pts[+cn.dataset.i];
+      tipOn(cn, `<b>${esc(p.label)}</b><br>x: ${fmt(p.x)}<br>y: ${fmt(p.y)}`); });
+  }
+
+  function renderProfile(c) {
+    const low = new Set(c.lower_is_better || []), high = new Set(c.higher_is_better || []);
+    const cards = c.facts.map(f => {
+      const pct = f.out_of > 1 ? Math.round(100 * (f.out_of - f.rank_number) / (f.out_of - 1)) : 100;
+      let cmp = "";
+      if (f.reference) {
+        const judged = low.has(f.metric) || high.has(f.metric);  // only colour where higher/lower is clearly better
+        const better = low.has(f.metric) ? f.vs_reference === "below" : f.vs_reference === "above";
+        const cls = f.vs_reference === "equal" || !judged ? "same" : better ? "up" : "down";
+        const arrow = f.vs_reference === "above" ? "▲" : f.vs_reference === "below" ? "▼" : "=";
+        cmp = `<div class="cmp ${cls}">${arrow} ${esc(f.reference.label)}: ${fmt(f.reference.value)}</div>`;
+      }
+      return `<div class="fact"><div class="k">${esc(f.label.split(" (")[0])}</div>` +
+        `<div class="v">${fmt(f.value)}</div><div class="u">${esc(f.unit)} · ${esc(f.period)}</div>` +
+        `<div style="margin-top:5px"><span class="badge">#${f.rank_number} of ${f.out_of}</span></div>` +
+        `<div class="meter" title="Rank among states"><i style="width:${pct}%"></i></div>${cmp}</div>`;
+    }).join("");
+    root.innerHTML = `<h1>${esc(c.title)}</h1><div class="sub">${c.facts.length} official figures · rank 1 = highest · ▲▼ vs India or the median state (green = better, red = worse, grey = neither)</div>
+      <div class="row"><span class="spacer"></span><button id="copy">Copy CSV</button></div>
+      <div class="grid">${cards}</div>${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}<div class="foot">${sourcesHtml(c)}</div>`;
+    document.getElementById("copy").onclick = copyCsv;
+    sizeChanged();
+  }
+
+  function renderFact(c) {
+    const cls = c.verdict.split(" ")[0];
+    root.innerHTML = `<h1>${esc(c.title)} · ${esc(c.label.split(" (")[0])}</h1>
+      <div class="verdict"><span class="vbadge ${esc(cls)}">${esc(c.verdict)}</span>
+        <div class="claim">“${esc(c.claim)}”<small>Claim checked against official data</small></div></div>
+      <div class="why">${esc(c.explanation)}</div><div id="body"></div>
+      ${c.caveat ? `<div class="note">${esc(c.caveat)}</div>` : ""}<div class="foot">${sourcesHtml(c)}</div>`;
+    if (c.bars && c.bars.length) drawBars(document.getElementById("body"), { ...c, title: c.claim }, c.bars);
+    sizeChanged();
   }
 
   // The chart can ask the server for another metric itself (MCP Apps lets the view call tools).
@@ -304,15 +474,15 @@
   let lastWidth = 0;  // redraw only when the width changes (a height change comes from our own drawing)
   new ResizeObserver(() => {
     const w = document.body.clientWidth;
-    if (Math.abs(w - lastWidth) < 2) return;
+    if (Math.abs(w - lastWidth) < 2) return sizeChanged();  // height changed (text wrapped, fonts loaded): tell the host
     lastWidth = w;
-    if (data && view === "chart") render(); else sizeChanged();
+    if (data) render(); else sizeChanged();
   }).observe(document.body);
 
   // ---------- handshake ----------
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
-    appInfo: { name: "india-data-chart", version: "1.0.0" },
+    appInfo: { name: "india-data-chart", version: "1.1.0" },
     appCapabilities: { availableDisplayModes: ["inline"] },
   }).then((res) => {
     applyHost(res && res.hostContext);

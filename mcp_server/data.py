@@ -256,7 +256,70 @@ METRICS: dict[str, dict[str, Any]] = {
     "child_sex_ratio_2011": {
         "label": "Child sex ratio 0-6 years, Census 2011 (girls per 1000 boys)", "unit": "girls per 1000 boys",
         "tables": ["census_2011"], "sql": "SELECT state_id, child_sex_ratio, '2011' FROM census_2011"},
+    # Per-person versions (the per-person toggle in the chart switches between a total and its partner).
+    "rice_kg_per_person": {
+        "label": "Rice production per person (latest crop year / NCRB population 2022)", "unit": "kg per person",
+        "tables": ["rice_production", "population_2022"],
+        "sql": "SELECT r.state_id, round(r.production_thousand_tonnes * 10 / NULLIF(p.population_lakh, 0), 1), "
+               "r.crop_year FROM rice_production r JOIN population_2022 p USING (state_id) "
+               "WHERE r.start_year = (SELECT max(start_year) FROM rice_production)"},
+    "schools_per_lakh": {
+        "label": "Schools per lakh people (latest UDISE+ year / NCRB population 2022)", "unit": "schools per lakh",
+        "tables": ["education", "population_2022"],
+        "sql": f"SELECT e.state_id, round(e.schools / NULLIF(p.population_lakh, 0), 1), e.academic_year "
+               f"FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = {LATEST_EDU}"},
+    "teachers_per_lakh": {
+        "label": "School teachers per lakh people (latest UDISE+ year / NCRB population 2022)",
+        "unit": "teachers per lakh", "tables": ["education", "population_2022"],
+        "sql": f"SELECT e.state_id, round(e.teachers / NULLIF(p.population_lakh, 0), 1), e.academic_year "
+               f"FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = {LATEST_EDU}"},
+    "govt_hospitals_per_lakh": {
+        "label": "Government hospitals per lakh people (2022)", "unit": "hospitals per lakh",
+        "tables": ["hospital_beds", "population_2022"],
+        "sql": "SELECT b.state_id, round(b.govt_hospitals_total / NULLIF(p.population_lakh, 0), 2), '2022' "
+               "FROM hospital_beds b JOIN population_2022 p USING (state_id)"},
 }
+
+# total -> per-person partner (and back), for the chart's per-person toggle and compare_states(per_person=True)
+PER_PERSON = {"rice_production": "rice_kg_per_person", "schools": "schools_per_lakh", "teachers": "teachers_per_lakh",
+              "govt_hospitals": "govt_hospitals_per_lakh", "govt_beds_total": "govt_beds_per_lakh"}
+TOTAL_OF = {v: k for k, v in PER_PERSON.items()}
+
+# The real all-India figure, where it can be computed honestly from the same tables (a ratio of sums, not an
+# average of state ratios). Other metrics use the median state instead, and say so.
+_POP = "JOIN population_2022 p USING (state_id)"
+NATIONAL_SQL = {
+    "students_per_teacher": f"SELECT round(sum(enrolment) / sum(teachers), 1) FROM education "
+                            f"WHERE start_year = {LATEST_EDU}",
+    "govt_beds_per_lakh": f"SELECT round(sum(b.govt_beds_total) / sum(p.population_lakh), 1) "
+                          f"FROM hospital_beds b {_POP}",
+    "govt_hospitals_per_lakh": f"SELECT round(sum(b.govt_hospitals_total) / sum(p.population_lakh), 2) "
+                               f"FROM hospital_beds b {_POP}",
+    "schools_per_lakh": f"SELECT round(sum(e.schools) / sum(p.population_lakh), 1) FROM education e {_POP} "
+                        f"WHERE e.start_year = {LATEST_EDU}",
+    "teachers_per_lakh": f"SELECT round(sum(e.teachers) / sum(p.population_lakh), 1) FROM education e {_POP} "
+                         f"WHERE e.start_year = {LATEST_EDU}",
+    "rice_kg_per_person": f"SELECT round(sum(r.production_thousand_tonnes) * 10 / sum(p.population_lakh), 1) "
+                          f"FROM rice_production r {_POP} "
+                          f"WHERE r.start_year = (SELECT max(start_year) FROM rice_production)",
+    "literacy_rate_2011": "SELECT round(100 * sum(literates) / sum(population - population_0_6), 2) FROM census_2011",
+    "sex_ratio_2011": "SELECT round(1000 * sum(females) / sum(males)) FROM census_2011",
+}
+
+
+@lru_cache(maxsize=None)
+def reference(metric: str) -> dict[str, Any] | None:
+    """{label, value, kind}: the all-India figure when it can be computed, otherwise the median state."""
+    if metric in NATIONAL_SQL:
+        v = db().query(NATIONAL_SQL[metric]).rows[0][0]
+        if v is not None:
+            return {"label": "India", "value": v, "kind": "india"}
+    vals = sorted(v for v, _ in metric_values(metric).values())
+    if not vals:
+        return None
+    n = len(vals)
+    med = vals[n // 2] if n % 2 else round((vals[n // 2 - 1] + vals[n // 2]) / 2, 2)
+    return {"label": "Median state", "value": med, "kind": "median"}
 
 
 @lru_cache(maxsize=None)
@@ -346,3 +409,87 @@ def trend_summary(points: list[dict]) -> dict[str, Any]:
             if span > 0 and first["value"] > 0 and last["value"] > 0:
                 out["cagr_pct"] = round(100 * ((last["value"] / first["value"]) ** (1 / span) - 1), 2)
     return out
+
+
+# India line for trend charts, only where it is on the same scale as a state (a ratio, not a total).
+SERIES_NATIONAL_SQL = {
+    "students_per_teacher": "SELECT start_year, academic_year, round(sum(enrolment) / sum(teachers), 1) FROM education "
+                            "GROUP BY 1, 2 ORDER BY 1",
+}
+# For totals, each state's share of the sum of all states that year.
+SERIES_TOTAL_SQL = {
+    "rice_production": "SELECT start_year, sum(production_thousand_tonnes) FROM rice_production GROUP BY 1",
+    "schools": "SELECT start_year, sum(schools) FROM education GROUP BY 1",
+    "enrolment": "SELECT start_year, sum(enrolment) FROM education GROUP BY 1",
+    "teachers": "SELECT start_year, sum(teachers) FROM education GROUP BY 1",
+}
+
+
+@lru_cache(maxsize=None)
+def series_national(series: str) -> list[dict]:
+    if series not in SERIES_NATIONAL_SQL:
+        return []
+    return [{"year": int(y), "period": p, "value": v} for y, p, v in db().query(SERIES_NATIONAL_SQL[series]).rows]
+
+
+@lru_cache(maxsize=None)
+def series_totals(series: str) -> dict[int, float]:
+    if series not in SERIES_TOTAL_SQL:
+        return {}
+    return {int(y): v for y, v in db().query(SERIES_TOTAL_SQL[series]).rows if v}
+
+
+# ---------------------------------------------------------------- how two metrics relate
+def _ranks(xs: list[float]) -> list[float]:
+    order = sorted(range(len(xs)), key=lambda i: xs[i])
+    ranks = [0.0] * len(xs)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and xs[order[j + 1]] == xs[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1  # ties share the average rank
+        i = j + 1
+    return ranks
+
+
+def pearson(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 3:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    if not sxx or not syy:
+        return None
+    return sxy / (sxx * syy) ** 0.5
+
+
+def strength(r: float | None) -> str:
+    if r is None:
+        return "cannot tell"
+    a = abs(r)
+    word = ("very weak" if a < 0.2 else "weak" if a < 0.4 else "moderate" if a < 0.6 else
+            "strong" if a < 0.8 else "very strong")
+    return word + ("" if a < 0.2 else " positive" if r > 0 else " negative")
+
+
+def relate(metric_x: str, metric_y: str) -> dict[str, Any]:
+    """States that have both numbers, with Pearson and Spearman correlation and a straight-line fit."""
+    vx, vy = metric_values(metric_x), metric_values(metric_y)
+    ids = sorted(set(vx) & set(vy))
+    xs = [float(vx[i][0]) for i in ids]
+    ys = [float(vy[i][0]) for i in ids]
+    r = pearson(xs, ys)
+    rho = pearson(_ranks(xs), _ranks(ys)) if len(ids) >= 3 else None
+    fit = None
+    if r is not None:
+        n = len(xs)
+        mx, my = sum(xs) / n, sum(ys) / n
+        slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)) / sum((x - mx) ** 2 for x in xs)
+        fit = {"slope": slope, "intercept": my - slope * mx}
+    return {"ids": ids, "xs": xs, "ys": ys, "pearson_r": None if r is None else round(r, 3),
+            "spearman_rho": None if rho is None else round(rho, 3), "fit": fit,
+            "periods": (sorted({vx[i][1] for i in ids}), sorted({vy[i][1] for i in ids}))}

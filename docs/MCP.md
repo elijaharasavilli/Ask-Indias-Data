@@ -30,26 +30,31 @@ Same read-only database and the same 4 safety layers as AID. Nothing can be chan
 On Mac or Linux use `.venv/bin/python` and forward slashes. Quick check that everything works:
 `python -m mcp_server --check`.
 
-## Tools (11)
+## Tools (12)
 
-| Tool | What it does |
-|---|---|
-| `compare_states` 📊 | 19 ready-made metrics (rice, rainfall, schools, teachers, students per teacher, hospitals, beds per lakh, 3 vaccines, literacy, female literacy, sex ratio, child sex ratio, population) for chosen states or a top-N ranking. Each row has its period and its rank among all states. |
-| `state_trend` 📊 | A number over the years for up to 8 states (rice since 2004-05, rainfall since 2000, schools/enrolment/teachers since 2021-22), with first, last, % change, yearly growth rate (CAGR), best and worst year. |
-| `check_fact` | A verdict on one claim: a number ("UP grows 20 million tonnes of rice"), a comparison ("AP more than Punjab"), "highest", "lowest" or "top 5". TRUE / MOSTLY TRUE / FALSE / CANNOT CHECK, with the official number, period and source. Spots unit mix-ups (thousand vs million tonnes). |
-| `state_profile` | Every key number for one state, each with unit, period and rank. |
-| `find_state` | Any spelling, typo or script: "TAMILNADU", "Orissa", "tg", "Maharastra", "తెలంగాణ", "तमिलनाडु", "தமிழ்நாடு". |
-| `run_sql` | One safe, read-only `SELECT`; returns rows and sources. |
-| `make_chart` 📊 | A chart from any safe query (bar, line, several lines with `series_column`), interactive in Claude, plus a Vega-Lite spec for other apps. |
-| `list_datasets`, `describe_dataset` | What exists: tables, columns, units, periods, sources, sample rows. |
-| `search_definitions` | Definitions and caveats from the knowledge base (BM25). |
-| `about_server` | Version, data periods, limits and public usage numbers. |
+| Tool | What it does | Shows in Claude |
+|---|---|---|
+| `compare_states` | Rank or compare states on 23 metrics (rice, rainfall, schools, teachers, students per teacher, hospitals, beds per lakh, 3 vaccines, literacy, female literacy, sex ratio, child sex ratio, population, and per-person versions). Each row has its period, its rank among all states, and whether it is above or below India. `per_person=true` turns a total into a fair per-person figure. | Bar chart with an India (or median state) line, **India map**, table; switch metric, Top N, order, or totals / per lakh people right in the chart |
+| `state_trend` | A number over the years for up to 8 states (rice since 2004-05, rainfall since 2000, schools/enrolment/teachers since 2021-22): first, last, % change, yearly growth rate (CAGR), best and worst year, share of all states. | Line chart (with a dashed India line for students per teacher) |
+| `check_fact` | A verdict on one claim: a number, a comparison, "highest", "lowest" or "top 5". TRUE / MOSTLY TRUE / FALSE / CANNOT CHECK, with the official number, period and source. Spots unit mix-ups. | **Fact-check card**: big verdict badge, the claim, the numbers side by side |
+| `state_profile` | Every key number for one state (18 to 23), each with unit, period, rank and the India figure. | **State card**: rank badges, a rank meter, ▲▼ vs India (green / red only where higher or lower is clearly better) |
+| `relate_metrics` | Do two numbers move together across states? Pearson r, Spearman rho, strength in words, the states furthest from the trend, and a reminder that correlation is not causation. | Scatter chart with a trend line |
+| `run_sql` | One safe, read-only `SELECT` for anything else. | Drawn automatically: years → line chart, one row per state → bar chart and map, otherwise a table |
+| `make_chart` | A chart from any safe query (bar, line, several lines), plus a Vega-Lite spec for other apps. | Line or bar chart |
+| `find_state` | Any spelling, typo or script: "TAMILNADU", "Orissa", "tg", "Maharastra", "తెలంగాణ", "तमिलनाडु", "தமிழ்நாடு". | |
+| `list_datasets`, `describe_dataset` | What exists: tables, columns, units, periods, sources, sample rows. | |
+| `search_definitions` | Definitions and caveats from the knowledge base (BM25). | |
+| `about_server` | Version, data periods, limits and public usage numbers. | |
 
-📊 = shows an **interactive chart inside Claude** (MCP Apps): hover for values, switch to a table, copy as CSV,
-and on rankings pick another metric or Top 5/10/15/all right in the chart (the chart calls the server itself).
-Apps without MCP Apps support still get the full numbers as text and JSON.
+**The India line is honest:** where it can be computed from the same tables it is the real all-India figure, a ratio of
+sums (all beds ÷ all people), never an average of state ratios. For totals and survey percentages it is the median
+state, and the chart says so.
+
+Every chart, map and card works in light and dark mode and on a phone, has a Table view and Copy CSV, and links
+its sources. Apps without MCP Apps support still get the full numbers as text and JSON.
 
 **Prompts:** `state_report`, `compare_two_states`, `check_claim` (fact-check a WhatsApp forward), `trend_story`.
+**Tip:** Claude picks the tool. If you want a specific view, say so: "show it on the map", "as a chart", "fact-check".
 **Resources:** `aid://schema`, `aid://sources`, `aid://metrics`, and the chart app `ui://india-data/chart.html`.
 
 Every answer carries its **unit, period and source**, and the tools warn about traps: Telangana inside Andhra
@@ -112,16 +117,21 @@ Options: `--limit 20` for a quick run, `--category refuse`, `--only rice`. Needs
 
 ## Tests
 
-74 MCP tests (`tests/test_mcp_server.py`, `tests/test_mcp_v1.py`): every tool, prompt and resource over the
+94 MCP tests (`tests/test_mcp_server.py`, `tests/test_mcp_v1.py`, `tests/test_mcp_v11.py`): every tool, prompt and resource over the
 real MCP protocol; 8 kinds of unsafe SQL; trends against the database; fact-check verdicts and unit slips;
 state names in Hindi, Telugu and Tamil and with typos; the chart app (its protocol messages and a JavaScript
 syntax check); `/mcp` inside the website over HTTP; DNS-rebinding refusal; the rate limit with fake IP headers;
-usage counting without arguments; the one-click bundle; and all golden benchmark queries through `run_sql`.
+usage counting without arguments; the one-click bundle; the India figures against SQL; per-person metrics;
+correlation maths; which chart `run_sql` picks; the map covering all 36 states; and all golden benchmark
+queries through `run_sql`.
 
 ## Interview talking points
 
 - **Why tools, not just `run_sql`?** Ready-made metrics carry the right unit, period and denominator, so a model
   can't divide beds by 2011 population or add rainfall mm across subdivisions. `run_sql` stays for everything else.
+- **Charts even when the AI picks the "wrong" tool.** Claude sometimes answers a trend question with plain SQL.
+  Clear tool descriptions steer it to the chart tools, and `run_sql` now draws its own result too.
+- **An honest India line:** a ratio of sums where possible, the median state otherwise, and it says which.
 - **Fact-checking is a tool, not a prompt.** The verdict is computed from the database (with a tolerance and a
   unit-slip check), so the model can't talk itself into "TRUE".
 - **Errors are for the model.** A refused or broken query returns a clear message instead of a crash, so the AI fixes it.

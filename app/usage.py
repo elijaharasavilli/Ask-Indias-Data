@@ -28,6 +28,10 @@ SCHEMA = [
         sql_calls INTEGER, model TEXT, follow_up INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS feedback (
         qid TEXT PRIMARY KEY, vote TEXT NOT NULL, note TEXT, given_at DOUBLE PRECISION NOT NULL)""",
+    # India Data MCP server: one row per tool call. Only the tool name, never its arguments.
+    """CREATE TABLE IF NOT EXISTS mcp_calls (
+        called_at DOUBLE PRECISION NOT NULL, tool TEXT NOT NULL, ok INTEGER NOT NULL,
+        ms DOUBLE PRECISION, client TEXT, error TEXT)""",
 ]
 
 
@@ -96,6 +100,28 @@ class UsageLog:
             "ai_answers": len(ai), "median_seconds": pct(0.5), "p95_seconds": pct(0.95),
             "thumbs_up": v.get("up", 0), "thumbs_down": v.get("down", 0), "storage": "postgres" if self.pg else "sqlite",
         }
+
+    def log_mcp_call(self, tool: str, ok: bool, ms: float | None = None, client: str = "", error: str = ""):
+        self._run("INSERT INTO mcp_calls (called_at, tool, ok, ms, client, error) VALUES (?, ?, ?, ?, ?, ?)",
+                  (time.time(), tool[:60], int(ok), ms, client[:60], error[:300]))
+
+    def mcp_stats(self, days: int = 30) -> dict:
+        """Public numbers for the MCP server: calls, success rate, speed, which tools and which apps."""
+        since = time.time() - days * 86400
+        rows = self._run("SELECT tool, ok, ms, client FROM mcp_calls WHERE called_at >= ?", (since,), fetch=True)
+        ms = sorted(m for _, _, m, _ in rows if m is not None)
+        pct = lambda p: round(ms[min(len(ms) - 1, int(len(ms) * p))]) if ms else None  # noqa: E731
+        by_tool: dict[str, int] = {}
+        by_client: dict[str, int] = {}
+        for tool, _, _, client in rows:
+            by_tool[tool] = by_tool.get(tool, 0) + 1
+            by_client[client or "unknown"] = by_client.get(client or "unknown", 0) + 1
+        top = lambda d: dict(sorted(d.items(), key=lambda kv: -kv[1])[:10])  # noqa: E731
+        ok = sum(1 for _, k, _, _ in rows if k)
+        return {"days": days, "tool_calls": len(rows), "ok": ok,
+                "success_pct": round(100 * ok / len(rows), 1) if rows else None,
+                "median_ms": pct(0.5), "p95_ms": pct(0.95), "by_tool": top(by_tool), "by_client": top(by_client),
+                "storage": "postgres" if self.pg else "sqlite"}
 
     def thumbs_down(self, limit: int = 200) -> list[tuple]:
         return self._run("SELECT q.question, f.note, q.mode, q.model, q.error, f.given_at FROM feedback f "

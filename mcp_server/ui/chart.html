@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>India Data chart</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #1f1f1e));
+    --bg2: var(--color-background-secondary, light-dark(#f5f4ef, #2a2a28));
+    --fg: var(--color-text-primary, light-dark(#1a1a19, #f2f1ec));
+    --fg2: var(--color-text-secondary, light-dark(#5e5d59, #b8b6ae));
+    --line: var(--color-border-primary, light-dark(#e3e1d9, #3a3a37));
+    --accent: light-dark(#2b6cb0, #7cb3ec);
+    --radius: var(--border-radius-md, 10px);
+    --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  }
+  html[data-theme="light"] { color-scheme: light; }
+  html[data-theme="dark"] { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: transparent; color: var(--fg); font: 14px/1.45 var(--font); }
+  .card { padding: 14px 16px 12px; }
+  h1 { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--fg2); font-size: 12.5px; margin-bottom: 10px; }
+  .bar-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  select, button {
+    font: inherit; font-size: 12.5px; color: var(--fg); background: var(--bg2);
+    border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px; cursor: pointer;
+  }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .spacer { flex: 1; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { fill: var(--fg2); font: 12px var(--font); }
+  svg .val { fill: var(--fg); font-weight: 500; }
+  svg .grid { stroke: var(--line); stroke-width: 1; }
+  .bar { transition: opacity .15s; }
+  .dim:hover .bar:not(:hover) { opacity: .45; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 4px 0 6px; font-size: 12.5px; }
+  .legend button { background: none; border: 0; padding: 2px 0; display: inline-flex; gap: 6px; align-items: center; }
+  .legend button[aria-pressed="false"] { opacity: .4; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .tip {
+    position: fixed; pointer-events: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.15);
+    opacity: 0; transition: opacity .1s; z-index: 5; max-width: 260px;
+  }
+  .foot { color: var(--fg2); font-size: 12px; margin-top: 8px; }
+  .foot a { color: inherit; }
+  .note { color: var(--fg2); font-size: 12px; margin-top: 4px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .empty { color: var(--fg2); padding: 24px 4px; text-align: center; }
+  .busy { opacity: .55; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="card" id="root"><div class="empty">Loading the chart…</div></div>
+<div class="tip" id="tip" role="tooltip"></div>
+<script>
+(() => {
+  "use strict";
+  const PALETTE = ["#2b6cb0", "#d97706", "#2f855a", "#c53030", "#6b46c1", "#0f766e", "#b83280", "#4a5568"];
+  const root = document.getElementById("root");
+  const tip = document.getElementById("tip");
+  const pending = new Map();
+  let nextId = 1, data = null, view = "chart", hidden = new Set(), lastHeight = 0;
+
+  // ---------- JSON-RPC over postMessage (MCP Apps) ----------
+  function send(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params) {
+    const id = nextId++;
+    send({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      setTimeout(() => { if (pending.delete(id)) reject(new Error("timeout")); }, 20000);
+    });
+  }
+  function notify(method, params) { send({ jsonrpc: "2.0", method, params: params || {} }); }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent) return;
+    const m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id !== undefined && !m.method) {            // a response to our request
+      const p = pending.get(m.id);
+      if (p) { pending.delete(m.id); m.error ? p.reject(m.error) : p.resolve(m.result); }
+      return;
+    }
+    switch (m.method) {
+      case "ui/notifications/tool-input": if (!data) setEmpty("Getting the numbers…"); break;
+      case "ui/notifications/tool-result": onResult(m.params); break;
+      case "ui/notifications/tool-cancelled": if (!data) setEmpty("Cancelled."); break;
+      case "ui/notifications/host-context-changed": applyHost(m.params); break;
+      default: if (m.id !== undefined) send({ jsonrpc: "2.0", id: m.id, result: {} }); // ping, teardown...
+    }
+  });
+
+  function applyHost(ctx) {
+    if (!ctx) return;
+    if (ctx.theme) document.documentElement.dataset.theme = ctx.theme;
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars) for (const [k, v] of Object.entries(vars)) if (v) document.documentElement.style.setProperty(k, v);
+    const fonts = ctx.styles && ctx.styles.css && ctx.styles.css.fonts;
+    if (fonts) { const s = document.createElement("style"); s.textContent = fonts; document.head.appendChild(s); }
+  }
+
+  function onResult(result) {
+    const sc = result && result.structuredContent;
+    if (result && result.isError) {
+      const t = (result.content || []).map(c => c.text || "").join(" ");
+      return setEmpty(t || "The tool returned an error.");
+    }
+    if (!sc || !sc.chart) return setEmpty("No chart in this result.");
+    data = sc; hidden = new Set(); render();
+  }
+
+  // ---------- helpers ----------
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  function fmt(v) {
+    if (v === null || v === undefined || Number.isNaN(v)) return "–";
+    const a = Math.abs(v);
+    if (a >= 1e7) return (v / 1e7).toFixed(2).replace(/\.?0+$/, "") + " cr";
+    if (a >= 1e5) return (v / 1e5).toFixed(2).replace(/\.?0+$/, "") + " lakh";
+    return v.toLocaleString("en-IN", { maximumFractionDigits: a < 10 ? 2 : 1 });
+  }
+  function niceMax(v) {
+    if (v <= 0) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+  function setEmpty(text) { root.innerHTML = `<div class="empty">${esc(text)}</div>`; sizeChanged(); }
+  function showTip(html, x, y) {
+    tip.innerHTML = html; tip.style.opacity = 1;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(4, Math.min(x + 12, innerWidth - w - 4)) + "px";
+    tip.style.top = Math.max(4, Math.min(y - h - 10, innerHeight - h - 4)) + "px";
+  }
+  function hideTip() { tip.style.opacity = 0; }
+
+  // ---------- rendering ----------
+  function render() {
+    const c = data.chart;
+    const sw = c.switch;
+    let controls = "";
+    if (sw) {
+      controls += `<select id="metric" aria-label="Metric">` + Object.entries(sw.metrics).map(([k, label]) =>
+        `<option value="${esc(k)}"${k === sw.current ? " selected" : ""}>${esc(label)}</option>`).join("") + `</select>`;
+      if (!sw.fixed_states) controls += `<select id="top" aria-label="How many states">` + [5, 10, 15, 36].map(n =>
+        `<option value="${n}"${n === sw.top ? " selected" : ""}>${n === 36 ? "All states" : "Top " + n}</option>`).join("") + `</select>` +
+        `<select id="order" aria-label="Order"><option value="highest"${sw.order === "highest" ? " selected" : ""}>Highest first</option>` +
+        `<option value="lowest"${sw.order === "lowest" ? " selected" : ""}>Lowest first</option></select>`;
+    }
+    root.innerHTML = `
+      <h1>${esc(c.title)}</h1>
+      <div class="sub">${esc(c.unit ? "Unit: " + c.unit : "")}${c.period ? " · " + esc(c.period) : ""}</div>
+      <div class="bar-row">${controls}<span class="spacer"></span>
+        <button id="vchart" aria-pressed="${view === "chart"}">Chart</button>
+        <button id="vtable" aria-pressed="${view === "table"}">Table</button>
+        <button id="copy" title="Copy the data as CSV">Copy CSV</button></div>
+      <div id="body"></div>
+      ${c.note ? `<div class="note">${esc(c.note)}</div>` : ""}
+      <div class="foot">${(c.sources || []).map(s => `Source: ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.title)}</a>` : esc(s.title)}`).join("<br>")}</div>`;
+    const body = document.getElementById("body");
+    if (view === "table") body.innerHTML = tableHtml(c);
+    else if (c.kind === "line") drawLine(body, c);
+    else drawBars(body, c);
+    document.getElementById("vchart").onclick = () => { view = "chart"; render(); };
+    document.getElementById("vtable").onclick = () => { view = "table"; render(); };
+    document.getElementById("copy").onclick = copyCsv;
+    if (sw) {
+      const go = () => switchMetric(document.getElementById("metric").value,
+        +(document.getElementById("top")?.value || sw.top), document.getElementById("order")?.value || sw.order);
+      document.getElementById("metric").onchange = go;
+      document.getElementById("top") && (document.getElementById("top").onchange = go);
+      document.getElementById("order") && (document.getElementById("order").onchange = go);
+    }
+    sizeChanged();
+  }
+
+  function tableHtml(c) {
+    if (c.kind === "line") {
+      const xs = [...new Set(c.series.flatMap(s => s.points.map(p => p.x)))];
+      return `<table><thead><tr><th>Period</th>${c.series.map(s => `<th class="n">${esc(s.name)}</th>`).join("")}</tr></thead><tbody>` +
+        xs.map(x => `<tr><td>${esc(x)}</td>${c.series.map(s => { const p = s.points.find(q => q.x === x); return `<td class="n">${p ? fmt(p.y) : "–"}</td>`; }).join("")}</tr>`).join("") +
+        `</tbody></table>`;
+    }
+    const pts = c.series[0].points;
+    return `<table><thead><tr><th>#</th><th>State</th><th class="n">${esc(c.unit || "Value")}</th></tr></thead><tbody>` +
+      pts.map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.x)}</td><td class="n">${fmt(p.y)}</td></tr>`).join("") + `</tbody></table>`;
+  }
+
+  function csv(c) {
+    const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+    if (c.kind === "line") {
+      const xs = [...new Set(c.series.flatMap(s => s.points.map(p => p.x)))];
+      return ["period," + c.series.map(s => q(s.name)).join(",")].concat(xs.map(x =>
+        q(x) + "," + c.series.map(s => (s.points.find(p => p.x === x) || {}).y ?? "").join(","))).join("\n");
+    }
+    return ["state," + q(c.unit || "value")].concat(c.series[0].points.map(p => q(p.x) + "," + p.y)).join("\n");
+  }
+  async function copyCsv() {
+    const text = csv(data.chart), btn = document.getElementById("copy");
+    try { await navigator.clipboard.writeText(text); btn.textContent = "Copied ✓"; }
+    catch { view = "table"; render(); const pre = document.createElement("textarea");
+      pre.value = text; pre.rows = 6; pre.style.width = "100%"; document.getElementById("body").appendChild(pre); pre.select(); sizeChanged(); }
+    setTimeout(() => { const b = document.getElementById("copy"); if (b) b.textContent = "Copy CSV"; }, 1500);
+  }
+
+  function drawBars(el, c) {
+    const pts = c.series[0].points;
+    if (!pts.length) { el.innerHTML = `<div class="empty">No data.</div>`; return; }
+    const W = Math.max(320, el.clientWidth || 560), rowH = 26, labelW = Math.min(190, W * 0.34), padR = 70;
+    const H = pts.length * rowH + 22, max = niceMax(Math.max(...pts.map(p => p.y), 0)), plotW = W - labelW - padR;
+    const x = (v) => labelW + (Math.max(v, 0) / max) * plotW;
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title)}"><g class="dim">`;
+    for (let i = 0; i <= 4; i++) { const gx = labelW + plotW * i / 4;
+      s += `<line class="grid" x1="${gx}" x2="${gx}" y1="0" y2="${H - 20}"/><text x="${gx}" y="${H - 4}" text-anchor="middle">${fmt(max * i / 4)}</text>`; }
+    pts.forEach((p, i) => {
+      const y = i * rowH + 4, hl = c.highlight && c.highlight.includes(p.x);
+      s += `<text x="${labelW - 8}" y="${y + 15}" text-anchor="end"${hl ? ' class="val"' : ""}>${esc(p.x)}</text>` +
+        `<rect class="bar" data-i="${i}" x="${labelW}" y="${y}" width="${Math.max(1, x(p.y) - labelW)}" height="${rowH - 8}" rx="4" fill="${hl ? PALETTE[1] : PALETTE[0]}"/>` +
+        `<text class="val" x="${x(p.y) + 6}" y="${y + 14}">${fmt(p.y)}</text>`;
+    });
+    el.innerHTML = s + `</g></svg>`;
+    el.querySelectorAll(".bar").forEach(r => {
+      const p = pts[+r.dataset.i];
+      r.addEventListener("mousemove", e => showTip(`<b>${esc(p.x)}</b><br>${fmt(p.y)} ${esc(c.unit || "")}` +
+        (p.rank ? `<br>Rank ${p.rank}` : "") + (p.period ? `<br>${esc(p.period)}` : ""), e.clientX, e.clientY));
+      r.addEventListener("mouseleave", hideTip);
+    });
+  }
+
+  function drawLine(el, c) {
+    const series = c.series.map((s, i) => ({ ...s, color: PALETTE[i % PALETTE.length] }));
+    const xs = [...new Set(series.flatMap(s => s.points.map(p => p.x)))];
+    xs.sort((a, b) => { const ya = parseInt(a), yb = parseInt(b); return (isNaN(ya) || isNaN(yb)) ? 0 : ya - yb; });
+    const legend = series.length > 1 ? `<div class="legend">` + series.map((s, i) =>
+      `<button data-s="${i}" aria-pressed="${!hidden.has(i)}"><span class="sw" style="background:${s.color}"></span>${esc(s.name)}</button>`).join("") + `</div>` : "";
+    const shown = series.filter((_, i) => !hidden.has(i));
+    const vals = shown.flatMap(s => s.points.map(p => p.y));
+    if (!vals.length) { el.innerHTML = legend + `<div class="empty">Pick a state above.</div>`; bindLegend(el); return; }
+    const W = Math.max(320, el.clientWidth || 560), H = 260, L = 64, R = 14, T = 10, B = 34;
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (c.zero !== false) lo = Math.min(0, lo);
+    const max = niceMax(hi), min = lo < 0 ? -niceMax(-lo) : 0;
+    const px = (i) => L + (xs.length === 1 ? (W - L - R) / 2 : i * (W - L - R) / (xs.length - 1));
+    const py = (v) => T + (1 - (v - min) / (max - min)) * (H - T - B);
+    let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(c.title)}">`;
+    for (let i = 0; i <= 4; i++) { const v = min + (max - min) * i / 4, y = py(v);
+      s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/><text x="${L - 6}" y="${y + 4}" text-anchor="end">${fmt(v)}</text>`; }
+    const step = Math.ceil(xs.length / Math.max(2, Math.floor((W - L - R) / 70)));
+    const last = xs.length - 1;  // always label the last year; skip a regular label that would touch it
+    xs.forEach((x, i) => { if ((i % step === 0 && px(last) - px(i) >= 64) || i === last)
+      s += `<text x="${px(i)}" y="${H - 12}" text-anchor="middle">${esc(x)}</text>`; });
+    series.forEach((ser, si) => {
+      if (hidden.has(si)) return;
+      const d = ser.points.map(p => [px(xs.indexOf(p.x)), py(p.y)]);
+      s += `<polyline fill="none" stroke="${ser.color}" stroke-width="2.4" stroke-linejoin="round" points="${d.map(q => q.join(",")).join(" ")}"/>`;
+      if (d.length <= 30) d.forEach(q => s += `<circle cx="${q[0]}" cy="${q[1]}" r="3" fill="${ser.color}"/>`);
+    });
+    s += `<line id="cross" class="grid" x1="0" x2="0" y1="${T}" y2="${H - B}" style="opacity:0;stroke-dasharray:3 3"/>` +
+      `<rect id="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg>`;
+    el.innerHTML = legend + s;
+    bindLegend(el);
+    const svg = el.querySelector("svg"), cross = el.querySelector("#cross");
+    el.querySelector("#hit").addEventListener("mousemove", (e) => {
+      const r = svg.getBoundingClientRect(), mx = (e.clientX - r.left) * (W / r.width);
+      let i = Math.round((mx - L) / ((W - L - R) / Math.max(1, xs.length - 1))); i = Math.max(0, Math.min(xs.length - 1, i));
+      cross.setAttribute("x1", px(i)); cross.setAttribute("x2", px(i)); cross.style.opacity = 1;
+      const rows = series.map((ser, si) => { if (hidden.has(si)) return ""; const p = ser.points.find(q => q.x === xs[i]);
+        return p ? `<span class="sw" style="background:${ser.color}"></span> ${esc(ser.name)}: <b>${fmt(p.y)}</b><br>` : ""; }).join("");
+      showTip(`<b>${esc(xs[i])}</b><br>${rows}<span style="opacity:.7">${esc(c.unit || "")}</span>`, e.clientX, e.clientY);
+    });
+    el.querySelector("#hit").addEventListener("mouseleave", () => { cross.style.opacity = 0; hideTip(); });
+  }
+  function bindLegend(el) {
+    el.querySelectorAll(".legend button").forEach(b => b.onclick = () => {
+      const i = +b.dataset.s; hidden.has(i) ? hidden.delete(i) : hidden.add(i); render(); });
+  }
+
+  // The chart can ask the server for another metric itself (MCP Apps lets the view call tools).
+  async function switchMetric(metric, top, order) {
+    const sw = data.chart.switch;
+    const args = { metric, order };
+    if (sw.fixed_states) args.states = sw.fixed_states; else args.top = top;
+    root.classList.add("busy");
+    try {
+      const res = await request("tools/call", { name: "compare_states", arguments: args });
+      if (res && res.structuredContent && res.structuredContent.chart) { data = res.structuredContent; hidden = new Set(); }
+    } catch (e) {
+      console.warn("tools/call failed", e);
+    } finally { root.classList.remove("busy"); render(); }
+  }
+
+  function sizeChanged() {
+    requestAnimationFrame(() => {
+      const h = Math.ceil(document.documentElement.scrollHeight);
+      if (Math.abs(h - lastHeight) > 1) { lastHeight = h; notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height: h }); }
+    });
+  }
+  let lastWidth = 0;  // redraw only when the width changes (a height change comes from our own drawing)
+  new ResizeObserver(() => {
+    const w = document.body.clientWidth;
+    if (Math.abs(w - lastWidth) < 2) return;
+    lastWidth = w;
+    if (data && view === "chart") render(); else sizeChanged();
+  }).observe(document.body);
+
+  // ---------- handshake ----------
+  request("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "india-data-chart", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline"] },
+  }).then((res) => {
+    applyHost(res && res.hostContext);
+    notify("ui/notifications/initialized");
+  }).catch(() => {
+    if (window.parent === window) setEmpty("This chart opens inside an AI assistant (Claude, VS Code...) when the india-data tools are used.");
+  });
+})();
+</script>
+</body>
+</html>

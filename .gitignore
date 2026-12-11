@@ -8,6 +8,7 @@ __pycache__/
 .pytest_cache/
 frontend/node_modules/
 frontend/dist/
+dist/
 evals/results/
 # raw data: only files whose terms allow reproduction are kept (see data/raw/SOURCES.md)
 !data/raw/

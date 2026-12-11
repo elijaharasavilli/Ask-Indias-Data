@@ -6,7 +6,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Python API + database, serving the built website
+# Stage 2: Python API + database, serving the built website and the MCP server at /mcp
 FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
@@ -15,6 +15,7 @@ COPY etl/ etl/
 COPY app/ app/
 COPY knowledge/ knowledge/
 COPY scripts/ scripts/
+COPY mcp_server/ mcp_server/
 COPY data/raw/ data/raw/
 RUN python scripts/download_data.py && python -m etl.build
 COPY --from=web /web/dist frontend/dist

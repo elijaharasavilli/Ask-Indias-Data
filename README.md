@@ -33,6 +33,16 @@ https://github.com/user-attachments/assets/5658906a-a618-40da-80e4-a5756cb7b308
 | **Definitions from the knowledge base (RAG)** | **Mobile** |
 | <img src="docs/rag.jpg" alt="RAG answer" /> | <img src="docs/mobile-answer.jpg" alt="Mobile" width="260" /> |
 
+## 🔌 Use it from Claude or any AI assistant (MCP server)
+
+The same data is also an **MCP server** at `https://ask-indias-data.onrender.com/mcp`, so claude.ai, Claude Desktop,
+ChatGPT, Cursor or VS Code can use it directly. 11 tools: compare states on 19 metrics, **trends over the years**,
+**fact-check a claim** (TRUE / FALSE with the official number), state profiles, safe SQL and more. Rankings and
+trends show up as **interactive charts inside Claude** (MCP Apps). State names work in English, Hindi, Telugu and Tamil.
+
+Add it in claude.ai → Settings → Connectors → Add custom connector, or install `india-data.mcpb` in Claude Desktop
+with one click. Details, tools and setup: **[docs/MCP.md](docs/MCP.md)** · public usage numbers: `/api/mcp/stats`.
+
 ## Why you can trust the answers
 
 | Problem with AI + data | What AID does |
@@ -103,10 +113,11 @@ flowchart LR
 | `app/knowledge.py`, `knowledge/` | BM25 retrieval over definitions and caveats (RAG) |
 | `app/agent.py` | Tool-calling loop: `run_sql`, `search_docs`, `final_answer`, with follow-up memory |
 | `app/demo.py` | 7 reviewed examples that run with no API key |
-| `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit |
+| `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit (real visitor IP, `app/clientip.py`), and the MCP server at `/mcp` |
+| `mcp_server/` | MCP server: 11 tools, 4 prompts, interactive chart app (MCP Apps), usage log, one-click `.mcpb` build (`scripts/build_mcpb.py`) ([docs/MCP.md](docs/MCP.md)) |
 | `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
-| `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review |
-| `tests/` | 104 tests: data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review, and the same benchmark through MCP (`run_mcp_evals.py`) |
+| `tests/` | 178 tests: MCP server over the real protocol and over HTTP (74), data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Tested under chaos
 

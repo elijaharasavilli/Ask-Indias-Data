@@ -22,6 +22,14 @@ jobs:
         run: python -m pytest -q
       - name: Golden eval queries are valid
         run: python -m evals.run_evals --check
+      - name: MCP server self-check
+        run: python -m mcp_server --check
+      - name: Build the Claude Desktop extension (.mcpb)
+        run: python scripts/build_mcpb.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: india-data-mcpb
+          path: dist/india-data.mcpb
 
   frontend:
     runs-on: ubuntu-latest

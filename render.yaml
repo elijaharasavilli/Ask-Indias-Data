@@ -17,3 +17,9 @@ services:
         value: gemini-3.8-flash
       - key: AID_RATE_PER_MIN
         value: "6"
+      # India Data MCP server: served by this same service at https://<this site>/mcp
+      # (one service = one keep-awake ping, no extra free hours). Add that URL in claude.ai > Settings > Connectors.
+      - key: AID_MCP_RATE_PER_MIN   # MCP requests per minute per visitor
+        value: "60"
+      - key: SENTRY_DSN             # optional: error reports to Sentry (free plan)
+        sync: false

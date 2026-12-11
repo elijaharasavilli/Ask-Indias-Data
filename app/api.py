@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.agent import OpenAICompatible, has_api_key, run_agent
 from app.cache import AnswerCache
 from app.catalog import TABLE_NOTES
+from app.clientip import client_ip
 from app.db import SafeDB
 from app.demo import EXAMPLES, find_example, run_demo
 from app.usage import UsageLog
@@ -165,7 +166,7 @@ def logged(events, question: str, mode: str, follow_up: bool, llm=None):
 
 @app.post("/api/ask")
 def ask(body: Ask, request: Request):
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
+    ip = client_ip(request.headers, request.client.host if request.client else None)
     ex = None if body.history else find_example(body.question)
     llm = None
     if ex:  # reviewed examples always work, even without a key, and cost nothing
@@ -190,7 +191,7 @@ def ask(body: Ask, request: Request):
 
 @app.post("/api/feedback")
 def feedback(body: Feedback, request: Request):
-    ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0]
+    ip = client_ip(request.headers, request.client.host if request.client else None)
     if rate_limited("fb:" + ip):
         raise HTTPException(429, "Too many votes. Please wait a minute.")
     if not usage.known(body.qid):
@@ -202,6 +203,24 @@ def feedback(body: Feedback, request: Request):
 @app.get("/api/stats")
 def stats():
     return usage.stats()
+
+
+# India Data MCP server on the same service: https://<this site>/mcp (AI assistants connect here).
+# One service means one keep-awake ping and no extra free hours. AID_MCP=0 switches it off.
+if os.environ.get("AID_MCP", "1") != "0":
+    try:
+        from mcp_server.web import attach as _attach_mcp
+    except ImportError as _e:  # mcp package missing: the website still works
+        import logging
+
+        logging.getLogger("aid").warning("MCP server not started: %s", _e)
+    else:
+        _attach_mcp(app, usage)
+
+        @app.get("/api/mcp/stats")
+        def mcp_stats():
+            """Public MCP usage numbers: tool calls, success rate, speed, top tools and apps (no arguments)."""
+            return usage.mcp_stats()
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"

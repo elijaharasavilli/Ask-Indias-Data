@@ -208,8 +208,8 @@ export default function App() {
         </div>
         <div className="metrics">
           <div><b>4</b><span>layers of SQL safety</span></div>
-          <div><b>33</b><span>benchmark questions</span></div>
-          <div><b>94</b><span>automated tests</span></div>
+          <div><b>105</b><span>benchmark questions</span></div>
+          <div><b>198</b><span>automated tests</span></div>
           <div><b>0</b><span>numbers from the model's memory</span></div>
         </div>
       </section>

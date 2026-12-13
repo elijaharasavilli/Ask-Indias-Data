@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-94%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-198%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -136,7 +136,7 @@ two real bugs, both fixed and now covered by tests:
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 104 tests
+python -m pytest -q                  # 198 tests
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173

@@ -19,7 +19,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 
 ### 🎬 Demo (71 s, with voiceover)
 
-https://github.com/user-attachments/assets/5658906a-a618-40da-80e4-a5756cb7b308
+https://github.com/user-attachments/assets/096434e6-e886-401c-9031-4665e12a51fd
 
 ## What it does
 

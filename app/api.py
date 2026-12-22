@@ -43,9 +43,19 @@ RATE = int(os.environ.get("AID_RATE_PER_MIN", "10"))
 _hits: dict[str, deque] = defaultdict(deque)
 
 
+MAX_TRACKED_IPS = 5000  # above this, visitors with no request in the last minute are forgotten
+
+
+def _forget_quiet_visitors(now: float) -> None:
+    for ip in [ip for ip, q in _hits.items() if not q or now - q[-1] > 60]:
+        del _hits[ip]
+
+
 def rate_limited(ip: str) -> bool:
     """Simple per-IP limit so a public demo can't burn through the free AI quota."""
     now = time.time()
+    if len(_hits) > MAX_TRACKED_IPS:
+        _forget_quiet_visitors(now)
     q = _hits[ip]
     while q and now - q[0] > 60:
         q.popleft()

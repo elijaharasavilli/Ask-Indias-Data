@@ -73,3 +73,18 @@ def test_thumbs_down_list_for_new_eval_questions(fresh_log):
     client.post("/api/feedback", json={"qid": qid, "vote": "down", "note": "missing Odisha"})
     rows = fresh_log.thumbs_down()
     assert rows[0][0] == EXAMPLE and rows[0][1] == "missing Odisha"
+
+
+def test_rate_limiter_forgets_quiet_visitors(monkeypatch):
+    from app import api as a
+
+    a._hits.clear()
+    monkeypatch.setattr(a, "MAX_TRACKED_IPS", 3)
+    clock = [1000.0]
+    monkeypatch.setattr(a.time, "time", lambda: clock[0])
+    for i in range(4):
+        a.rate_limited(f"10.0.0.{i}")
+    clock[0] += 120  # a quiet two minutes later, a new visitor arrives
+    assert a.rate_limited("10.0.0.99") is False
+    assert list(a._hits) == ["10.0.0.99"]
+    a._hits.clear()

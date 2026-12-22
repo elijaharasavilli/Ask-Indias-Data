@@ -70,7 +70,7 @@ def sources(tables: list[str]) -> list[dict]:
 @lru_cache(maxsize=1)
 def row_counts() -> dict[str, int]:
     d = db()
-    return {t: d.query(f"SELECT count(*) FROM {t}").rows[0][0] for t in d.tables()}  # names from the database itself
+    return {t: d.count(t) for t in d.tables()}
 
 
 # ---------------------------------------------------------------- states
@@ -146,21 +146,16 @@ def _has_indic(text: str) -> bool:
     return any("ऀ" <= ch <= "෿" for ch in text)
 
 
-def resolve_state(text: str) -> str:
-    """Any spelling, code, typo or Indian-script name -> ISO code. Raises DataError with suggestions."""
-    t = (text or "").strip()
-    all_states = states()
-    if not t:
-        raise DataError("No state given. Call find_state with no text to list all states.")
-    if t.upper() in all_states:
-        return t.upper()
-    if _has_indic(t):
-        key = _native_key(t)
-        for name, sid in _NATIVE:  # longest names first, so "ఆంధ్రప్రదేశ్" wins over "ఆంధ్ర"
-            if name and (key == name or name in key):
-                return sid
-        raise DataError(f"Unknown state: {text!r}. Try the English name, "
-                        "or call find_state with no text to list all states.")
+def _from_indic(t: str, text: str) -> str:
+    key = _native_key(t)
+    for name, sid in _NATIVE:  # longest names first, so "ఆంధ్రప్రదేశ్" wins over "ఆంధ్ర"
+        if name and (key == name or name in key):
+            return sid
+    raise DataError(f"Unknown state: {text!r}. Try the English name, "
+                    "or call find_state with no text to list all states.")
+
+
+def _exact_english(t: str, all_states: dict[str, str]) -> str | None:
     n = norm(t)
     if n in ALIASES:
         return ALIASES[n]
@@ -170,8 +165,12 @@ def resolve_state(text: str) -> str:
     try:
         return _state_id_from_name(t)
     except KeyError:
-        pass
-    # Typos: "Maharastra", "Telengana", "Karnatka"
+        return None
+
+
+def _from_typo(t: str, text: str, all_states: dict[str, str]) -> str:
+    """Typos: "Maharastra", "Telengana", "Karnatka". Close enough wins; otherwise suggest."""
+    n = norm(t)
     names = {norm(name): sid for sid, name in all_states.items()} | ALIASES
     close = difflib.get_close_matches(n, list(names), n=3, cutoff=0.8)
     if close and (len(close) == 1 or names[close[0]] == names[close[1]] or
@@ -181,6 +180,19 @@ def resolve_state(text: str) -> str:
     sugg = list(dict.fromkeys(f"{all_states[names[m]]} ({names[m]})" for m in maybe))
     hint = f" Did you mean: {', '.join(sugg)}?" if sugg else " Call find_state with no text to list all states."
     raise DataError(f"Unknown state: {text!r}.{hint}")
+
+
+def resolve_state(text: str) -> str:
+    """Any spelling, code, typo or Indian-script name -> ISO code. Raises DataError with suggestions."""
+    t = (text or "").strip()
+    all_states = states()
+    if not t:
+        raise DataError("No state given. Call find_state with no text to list all states.")
+    if t.upper() in all_states:
+        return t.upper()
+    if _has_indic(t):
+        return _from_indic(t, text)
+    return _exact_english(t, all_states) or _from_typo(t, text, all_states)
 
 
 def state_list_sql(ids: list[str]) -> str:
@@ -193,7 +205,6 @@ def state_list_sql(ids: list[str]) -> str:
 
 # ---------------------------------------------------------------- ready-made metrics (latest period)
 # Each SQL returns state_id, value, period for every state that has data.
-LATEST_EDU = "(SELECT max(start_year) FROM education)"
 METRICS: dict[str, dict[str, Any]] = {
     "rice_production": {
         "label": "Rice production", "unit": "thousand tonnes", "tables": ["rice_production"],
@@ -205,22 +216,22 @@ METRICS: dict[str, dict[str, Any]] = {
                "WHERE year = (SELECT max(year) FROM rainfall_state)"},
     "schools": {
         "label": "Number of schools", "unit": "schools", "tables": ["education"],
-        "sql": f"SELECT state_id, schools, academic_year FROM education WHERE start_year = {LATEST_EDU}"},
+        "sql": "SELECT state_id, schools, academic_year FROM education WHERE start_year = (SELECT max(start_year) FROM education)"},
     "enrolment": {
         "label": "School enrolment", "unit": "students", "tables": ["education"],
-        "sql": f"SELECT state_id, enrolment, academic_year FROM education WHERE start_year = {LATEST_EDU}"},
+        "sql": "SELECT state_id, enrolment, academic_year FROM education WHERE start_year = (SELECT max(start_year) FROM education)"},
     "teachers": {
         "label": "School teachers", "unit": "teachers", "tables": ["education"],
-        "sql": f"SELECT state_id, teachers, academic_year FROM education WHERE start_year = {LATEST_EDU}"},
+        "sql": "SELECT state_id, teachers, academic_year FROM education WHERE start_year = (SELECT max(start_year) FROM education)"},
     "students_per_teacher": {
         "label": "Students per teacher (derived: enrolment / teachers)", "unit": "students per teacher",
         "tables": ["education"], "lower_is_better": True,
-        "sql": f"SELECT state_id, round(enrolment / NULLIF(teachers, 0), 1), academic_year FROM education "
-               f"WHERE start_year = {LATEST_EDU}"},
+        "sql": "SELECT state_id, round(enrolment / NULLIF(teachers, 0), 1), academic_year FROM education "
+               "WHERE start_year = (SELECT max(start_year) FROM education)"},
     "ptr_secondary": {
         "label": "Pupil-teacher ratio, secondary (official)", "unit": "pupils per teacher", "tables": ["education"],
         "lower_is_better": True,
-        "sql": f"SELECT state_id, ptr_secondary, academic_year FROM education WHERE start_year = {LATEST_EDU}"},
+        "sql": "SELECT state_id, ptr_secondary, academic_year FROM education WHERE start_year = (SELECT max(start_year) FROM education)"},
     "govt_hospitals": {
         "label": "Government hospitals", "unit": "hospitals", "tables": ["hospital_beds"],
         "sql": "SELECT state_id, govt_hospitals_total, '31 Dec ' || as_of_year FROM hospital_beds"},
@@ -266,13 +277,13 @@ METRICS: dict[str, dict[str, Any]] = {
     "schools_per_lakh": {
         "label": "Schools per lakh people (latest UDISE+ year / NCRB population 2022)", "unit": "schools per lakh",
         "tables": ["education", "population_2022"],
-        "sql": f"SELECT e.state_id, round(e.schools / NULLIF(p.population_lakh, 0), 1), e.academic_year "
-               f"FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = {LATEST_EDU}"},
+        "sql": "SELECT e.state_id, round(e.schools / NULLIF(p.population_lakh, 0), 1), e.academic_year "
+               "FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = (SELECT max(start_year) FROM education)"},
     "teachers_per_lakh": {
         "label": "School teachers per lakh people (latest UDISE+ year / NCRB population 2022)",
         "unit": "teachers per lakh", "tables": ["education", "population_2022"],
-        "sql": f"SELECT e.state_id, round(e.teachers / NULLIF(p.population_lakh, 0), 1), e.academic_year "
-               f"FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = {LATEST_EDU}"},
+        "sql": "SELECT e.state_id, round(e.teachers / NULLIF(p.population_lakh, 0), 1), e.academic_year "
+               "FROM education e JOIN population_2022 p USING (state_id) WHERE e.start_year = (SELECT max(start_year) FROM education)"},
     "govt_hospitals_per_lakh": {
         "label": "Government hospitals per lakh people (2022)", "unit": "hospitals per lakh",
         "tables": ["hospital_beds", "population_2022"],
@@ -287,21 +298,20 @@ TOTAL_OF = {v: k for k, v in PER_PERSON.items()}
 
 # The real all-India figure, where it can be computed honestly from the same tables (a ratio of sums, not an
 # average of state ratios). Other metrics use the median state instead, and say so.
-_POP = "JOIN population_2022 p USING (state_id)"
 NATIONAL_SQL = {
-    "students_per_teacher": f"SELECT round(sum(enrolment) / sum(teachers), 1) FROM education "
-                            f"WHERE start_year = {LATEST_EDU}",
-    "govt_beds_per_lakh": f"SELECT round(sum(b.govt_beds_total) / sum(p.population_lakh), 1) "
-                          f"FROM hospital_beds b {_POP}",
-    "govt_hospitals_per_lakh": f"SELECT round(sum(b.govt_hospitals_total) / sum(p.population_lakh), 2) "
-                               f"FROM hospital_beds b {_POP}",
-    "schools_per_lakh": f"SELECT round(sum(e.schools) / sum(p.population_lakh), 1) FROM education e {_POP} "
-                        f"WHERE e.start_year = {LATEST_EDU}",
-    "teachers_per_lakh": f"SELECT round(sum(e.teachers) / sum(p.population_lakh), 1) FROM education e {_POP} "
-                         f"WHERE e.start_year = {LATEST_EDU}",
-    "rice_kg_per_person": f"SELECT round(sum(r.production_thousand_tonnes) * 10 / sum(p.population_lakh), 1) "
-                          f"FROM rice_production r {_POP} "
-                          f"WHERE r.start_year = (SELECT max(start_year) FROM rice_production)",
+    "students_per_teacher": "SELECT round(sum(enrolment) / sum(teachers), 1) FROM education "
+                            "WHERE start_year = (SELECT max(start_year) FROM education)",
+    "govt_beds_per_lakh": "SELECT round(sum(b.govt_beds_total) / sum(p.population_lakh), 1) "
+                          "FROM hospital_beds b JOIN population_2022 p USING (state_id)",
+    "govt_hospitals_per_lakh": "SELECT round(sum(b.govt_hospitals_total) / sum(p.population_lakh), 2) "
+                               "FROM hospital_beds b JOIN population_2022 p USING (state_id)",
+    "schools_per_lakh": "SELECT round(sum(e.schools) / sum(p.population_lakh), 1) FROM education e JOIN population_2022 p USING (state_id) "
+                        "WHERE e.start_year = (SELECT max(start_year) FROM education)",
+    "teachers_per_lakh": "SELECT round(sum(e.teachers) / sum(p.population_lakh), 1) FROM education e JOIN population_2022 p USING (state_id) "
+                         "WHERE e.start_year = (SELECT max(start_year) FROM education)",
+    "rice_kg_per_person": "SELECT round(sum(r.production_thousand_tonnes) * 10 / sum(p.population_lakh), 1) "
+                          "FROM rice_production r JOIN population_2022 p USING (state_id) "
+                          "WHERE r.start_year = (SELECT max(start_year) FROM rice_production)",
     "literacy_rate_2011": "SELECT round(100 * sum(literates) / sum(population - population_0_6), 2) FROM census_2011",
     "sex_ratio_2011": "SELECT round(1000 * sum(females) / sum(males)) FROM census_2011",
 }

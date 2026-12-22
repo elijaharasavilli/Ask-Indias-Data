@@ -144,49 +144,65 @@ class OpenAICompatible:
 
     tool_choice = "required"  # force a tool call; some providers only accept "auto"
 
-    def _create(self, **kw):
+    def _try_route(self, route, kw: dict, next_model: str | None) -> tuple[Any, float | None]:
+        """One model, once. Returns (reply, None), (None, seconds to wait) when it's busy,
+        or (None, None) when the model is gone for good. Errors that no retry can fix are raised."""
         from openai import APIConnectionError, APIStatusError, APITimeoutError
-        last: Exception | None = None
+        _, client, model = route
+        try:
+            r = client.chat.completions.create(model=model, **kw)
+            if not r.choices:  # some gateways answer 200 with no choices: treat it as busy
+                raise EmptyReply(f"{model} returned no choices")
+            self.pinned = route
+            return r, None
+        except (APIConnectionError, APITimeoutError, EmptyReply) as e:
+            self._last = e
+            return None, self.wait
+        except APIStatusError as e:
+            self._last = e
+            if e.status_code == 404 and not self.pinned:
+                # model retired or not available for this key (it happened with gemini-2.5-flash):
+                # skip it for good and use the next model right away
+                self.dead.add(model)
+                if next_model:
+                    self.notices.append({"seconds": 0, "reason": f"{model} is not available, switching to {next_model}"})
+                return None, None
+            if e.status_code not in self.RETRYABLE:
+                raise
+            return None, retry_delay(e, default=self.wait * 5) if e.status_code == 429 else self.wait
+
+    def _one_pass(self, routes: list, kw: dict) -> tuple[Any, bool, float]:
+        """Try every route once. Returns (reply or None, was anything busy, how long to wait)."""
+        delay, busy = 0.0, False
+        for i, route in enumerate(routes):
+            next_model = routes[i + 1][2] if i + 1 < len(routes) else None
+            r, d = self._try_route(route, kw, next_model)
+            if r is not None:
+                return r, busy, delay
+            if d is None:
+                continue
+            busy = True
+            delay = max(delay, d) if delay else d
+            if next_model:  # another provider/model may still have quota: switch now
+                self.notices.append({"seconds": 0, "reason": f"{route[2]} is busy, switching to {next_model}"})
+        return None, busy, delay
+
+    def _create(self, **kw):
+        self._last: Exception | None = None
         for attempt in range(self.PASSES):
             routes = [self.pinned] if self.pinned else [r for r in self.routes if r[2] not in self.dead]
             if not routes:
                 break
-            delay, busy = 0.0, False
-            for i, route in enumerate(routes):
-                provider, client, model = route
-                try:
-                    r = client.chat.completions.create(model=model, **kw)
-                    if not r.choices:  # some gateways answer 200 with no choices: treat it as busy
-                        raise EmptyReply(f"{model} returned no choices")
-                    self.pinned = route
-                    return r
-                except (APIConnectionError, APITimeoutError, EmptyReply) as e:
-                    last, d = e, self.wait
-                except APIStatusError as e:
-                    if e.status_code == 404 and not self.pinned:
-                        # model retired or not available for this key (it happened with gemini-2.5-flash):
-                        # skip it for good and use the next model right away
-                        last = e
-                        self.dead.add(model)
-                        if i + 1 < len(routes):
-                            self.notices.append({"seconds": 0, "reason": f"{model} is not available, "
-                                                                         f"switching to {routes[i + 1][2]}"})
-                        continue
-                    if e.status_code not in self.RETRYABLE:
-                        raise
-                    last = e
-                    d = retry_delay(e, default=self.wait * 5) if e.status_code == 429 else self.wait
-                busy = True
-                delay = max(delay, d) if delay else d
-                if i + 1 < len(routes):  # another provider/model may still have quota: switch now
-                    self.notices.append({"seconds": 0, "reason": f"{model} is busy, switching to {routes[i + 1][2]}"})
+            r, busy, delay = self._one_pass(routes, kw)
+            if r is not None:
+                return r
             if not busy:  # nothing busy, only unavailable models: waiting won't help
                 break
             if attempt + 1 < self.PASSES:  # everything was busy: wait, then try the whole list again
                 secs = min(30.0, delay * (attempt + 1))
                 self.notices.append({"seconds": round(secs), "reason": "All free AI models are busy, waiting"})
                 time.sleep(secs)
-        raise last or RuntimeError("no AI model is available")  # every route stayed busy or unavailable
+        raise self._last or RuntimeError("no AI model is available")  # every route stayed busy or unavailable
 
     def chat(self, messages, tools):
         from openai import BadRequestError
@@ -227,8 +243,8 @@ def source_list(db: SafeDB, tables: list[str]) -> list[dict]:
     tables = [t for t in tables if t not in ("states", "sources")]
     if not tables:
         return []
-    names = ", ".join("'" + t.replace("'", "") + "'" for t in tables)
-    res = db.query(f"SELECT table_name, title, organisation, url, units FROM sources WHERE table_name IN ({names})")
+    res = db.query("SELECT table_name, title, organisation, url, units FROM sources "
+                   "WHERE list_contains(?, table_name)", params=[tables])
     return [dict(zip(res.columns, r)) for r in res.rows]
 
 
@@ -301,6 +317,55 @@ def history_messages(history: list[dict] | None) -> list[dict]:
     return out
 
 
+def _ask_model(model: ChatModel, messages: list[dict]):
+    """Ask the model for its next step. Yields "waiting" events while models are busy; returns the reply."""
+    reply = None
+    for item in _chat_with_notices(model, messages):
+        if "notice" in item:
+            yield {"type": "wait", **item["notice"]}
+        else:
+            reply = item["reply"]
+    return reply
+
+
+def _assistant_message(reply: dict, calls: list[dict]) -> dict:
+    """The model's tool calls, written back into the conversation exactly as the API expects them."""
+    return {"role": "assistant", "content": reply.get("content"),
+            "tool_calls": [{"id": c["id"], "type": "function",
+                            "function": {"name": c["name"], "arguments": c["arguments"]
+                                         if isinstance(c["arguments"], str) else json.dumps(c["arguments"])},
+                            **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
+                           for c in calls]}
+
+
+def _run_sql_tool(db: SafeDB, a: dict):
+    sql = a.get("sql", "")
+    yield {"type": "sql", "sql": sql, "purpose": a.get("purpose", "")}
+    try:
+        res = db.query(sql)
+    except (UnsafeQuery, TimeoutError) as e:
+        yield {"type": "sql_error", "message": str(e)}
+        return f"REJECTED: {e}"
+    except Exception as e:  # noqa: BLE001 - DuckDB errors go back to the model to self-correct
+        msg = str(e).split("\n")[0]
+        yield {"type": "sql_error", "message": msg}
+        return f"ERROR: {msg}\nFix the query and try again."
+    yield {"type": "rows", "count": len(res.rows), "columns": res.columns}
+    return res.preview()
+
+
+def _run_tool(db: SafeDB, name: str, a: dict):
+    """Run search_docs or run_sql for the model. Yields events for the page; returns the text for the model."""
+    if name == "search_docs":
+        q = str(a.get("query", ""))[:200]
+        hits = search_docs(q)
+        yield {"type": "docs", "query": q, "titles": [h["title"] for h in hits]}
+        return format_hits(hits)
+    if name != "run_sql":
+        return f"Unknown tool {name}."
+    return (yield from _run_sql_tool(db, a))
+
+
 def run_agent(question: str, db: SafeDB, model: ChatModel, history: list[dict] | None = None) -> Iterator[dict]:
     started = time.time()
     yield {"type": "step", "label": "Reading your question" if not history else "Reading your follow-up"}
@@ -313,12 +378,7 @@ def run_agent(question: str, db: SafeDB, model: ChatModel, history: list[dict] |
                              "using the query results you already have."})
         yield {"type": "step", "label": "Thinking"}
         try:
-            reply = None
-            for item in _chat_with_notices(model, messages):
-                if "notice" in item:
-                    yield {"type": "wait", **item["notice"]}
-                else:
-                    reply = item["reply"]
+            reply = yield from _ask_model(model, messages)
         except Exception as e:  # noqa: BLE001
             yield {"type": "error", "message": friendly_error(e)}
             return
@@ -327,38 +387,13 @@ def run_agent(question: str, db: SafeDB, model: ChatModel, history: list[dict] |
             messages.append({"role": "assistant", "content": reply.get("content") or ""})
             messages.append({"role": "user", "content": "Use run_sql or final_answer."})
             continue
-        messages.append({"role": "assistant", "content": reply.get("content"),
-                         "tool_calls": [{"id": c["id"], "type": "function",
-                                         "function": {"name": c["name"], "arguments": c["arguments"]
-                                                      if isinstance(c["arguments"], str) else json.dumps(c["arguments"])},
-                                         **({"extra_content": c["extra_content"]} if c.get("extra_content") else {})}
-                                        for c in calls]})
+        messages.append(_assistant_message(reply, calls))
         for c in calls:
             a = _args(c["arguments"])
             if c["name"] == "final_answer":
                 yield {"type": "step", "label": "Writing the answer"}
                 yield final_event(db, a, started)
                 return
-            if c["name"] == "search_docs":
-                q = str(a.get("query", ""))[:200]
-                hits = search_docs(q)
-                yield {"type": "docs", "query": q, "titles": [h["title"] for h in hits]}
-                out = format_hits(hits)
-            elif c["name"] != "run_sql":
-                out = f"Unknown tool {c['name']}."
-            else:
-                sql = a.get("sql", "")
-                yield {"type": "sql", "sql": sql, "purpose": a.get("purpose", "")}
-                try:
-                    res = db.query(sql)
-                    yield {"type": "rows", "count": len(res.rows), "columns": res.columns}
-                    out = res.preview()
-                except (UnsafeQuery, TimeoutError) as e:
-                    yield {"type": "sql_error", "message": str(e)}
-                    out = f"REJECTED: {e}"
-                except Exception as e:  # noqa: BLE001 - DuckDB errors go back to the model to self-correct
-                    msg = str(e).split("\n")[0]
-                    yield {"type": "sql_error", "message": msg}
-                    out = f"ERROR: {msg}\nFix the query and try again."
+            out = yield from _run_tool(db, c["name"], a)
             messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
     yield {"type": "error", "message": "I could not finish within the step limit. Try asking more specifically."}

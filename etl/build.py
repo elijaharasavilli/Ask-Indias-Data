@@ -228,9 +228,7 @@ def build(db_path: Path = DB) -> duckdb.DuckDBPyConnection:
         os.remove(db_path)
     con = duckdb.connect(str(db_path))
     for name, df in tables.items():
-        con.register("tmp", df)
-        con.execute(f"CREATE TABLE {name} AS SELECT * FROM tmp")
-        con.unregister("tmp")
+        con.from_df(df).create(name)  # no SQL text needed for the table name
     # One state-level rainfall view: only where a subdivision maps 1:1 to a state.
     con.execute("""CREATE VIEW rainfall_state AS
         SELECT state_id, year, rainfall_mm FROM rainfall WHERE state_id IS NOT NULL""")
@@ -240,5 +238,5 @@ def build(db_path: Path = DB) -> duckdb.DuckDBPyConnection:
 if __name__ == "__main__":
     con = build()
     for (t,) in con.execute("SELECT table_name FROM information_schema.tables ORDER BY 1").fetchall():
-        n = con.execute(f"SELECT count(*) FROM {t}").fetchone()[0]
+        n = con.table(t).shape[0]
         print(f"{t:18s} {n:6d} rows")

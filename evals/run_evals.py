@@ -61,19 +61,36 @@ def close(gold: float, got: float) -> bool:
     return False
 
 
-def score(item: dict, final: dict | None, db: SafeDB) -> tuple[bool, str]:
-    if "expect_text" in item:  # knowledge questions: the answer must mention the key facts
-        text = re.sub(r"(?<=\d),(?=\d)", "", (final or {}).get("answer", "")).lower()  # "1,000" counts as "1000"
-        missing = [w for w in item["expect_text"] if w.lower() not in text]
-        return (not missing, "mentions key facts" if not missing else f"answer lacks: {', '.join(missing)}")
-    if item.get("expect") == "refuse":
-        if final is None:
-            return True, "no answer given"
-        if REFUSAL.search(final.get("answer", "")):
-            return True, "said the data can't answer"
-        return False, "gave an answer instead of refusing"
+def _score_text(item: dict, final: dict | None) -> tuple[bool, str]:
+    """Knowledge questions: the answer must mention the key facts."""
+    text = re.sub(r"(?<=\d),(?=\d)", "", (final or {}).get("answer", "")).lower()  # "1,000" counts as "1000"
+    missing = [w for w in item["expect_text"] if w.lower() not in text]
+    return (not missing, "mentions key facts" if not missing else f"answer lacks: {', '.join(missing)}")
+
+
+def _score_refusal(final: dict | None) -> tuple[bool, str]:
     if final is None:
-        return False, "no final answer"
+        return True, "no answer given"
+    if REFUSAL.search(final.get("answer", "")):
+        return True, "said the data can't answer"
+    return False, "gave an answer instead of refusing"
+
+
+def _texts_in_order(want: list[str], got_txt: list[str], ordered: bool) -> tuple[bool, str]:
+    if not ordered:  # "compare A and B": both must be there, in any order
+        missing = [w for w in want if w not in got_txt]
+        return (not missing, "match" if not missing else f"missing: {', '.join(missing)}")
+    pos = -1
+    for w in want:
+        nxt = next((i for i in range(pos + 1, len(got_txt)) if got_txt[i] == w), None)
+        if nxt is None:
+            return False, f"missing or out of order: {w}"
+        pos = nxt
+    return True, "match"
+
+
+def _score_table(item: dict, final: dict, db: SafeDB) -> tuple[bool, str]:
+    """Data questions: every golden value must appear, and the names in the golden order."""
     gold = db.query(item["golden"]).rows
     got = (final.get("table") or {}).get("rows") or []
     got_nums, got_txt = _numbers(got), _texts(got)
@@ -86,17 +103,17 @@ def score(item: dict, final: dict | None, db: SafeDB) -> tuple[bool, str]:
     for g in _numbers(gold):
         if not any(close(g, x) for x in got_nums):
             return False, f"missing value {g:g}"
-    want = _texts(gold)
-    if item.get("ordered") is False:  # "compare A and B": both must be there, in any order
-        missing = [w for w in want if w not in got_txt]
-        return (not missing, "match" if not missing else f"missing: {', '.join(missing)}")
-    pos = -1
-    for w in want:
-        nxt = next((i for i in range(pos + 1, len(got_txt)) if got_txt[i] == w), None)
-        if nxt is None:
-            return False, f"missing or out of order: {w}"
-        pos = nxt
-    return True, "match"
+    return _texts_in_order(_texts(gold), got_txt, item.get("ordered") is not False)
+
+
+def score(item: dict, final: dict | None, db: SafeDB) -> tuple[bool, str]:
+    if "expect_text" in item:
+        return _score_text(item, final)
+    if item.get("expect") == "refuse":
+        return _score_refusal(final)
+    if final is None:
+        return False, "no final answer"
+    return _score_table(item, final, db)
 
 
 def check_golden(db: SafeDB, items: list[dict]) -> list[str]:
@@ -112,99 +129,125 @@ def check_golden(db: SafeDB, items: list[dict]) -> list[str]:
     return problems
 
 
-def main():
+def _args() -> argparse.Namespace:
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--split", choices=["all", "dev", "holdout"], default="all")
     ap.add_argument("--model", default="", help="test this one model with no fallback or backup models")
     ap.add_argument("--start-from", default="", help="skip questions before this id (to resume a stopped run)")
-    args = ap.parse_args()
-    db = SafeDB()
+    return ap.parse_args()
+
+
+def _pick(args: argparse.Namespace) -> list[dict]:
     items = [i for i in load() if args.only in i["id"] and args.split in ("all", i.get("split", "dev"))]
     if args.start_from:
         ids = [i["id"] for i in items]
         if args.start_from not in ids:
             raise SystemExit(f"No question with id {args.start_from}")
         items = items[ids.index(args.start_from):]
-    if args.check:
-        probs = check_golden(db, items)
-        print("\n".join(probs) or f"All {len(items)} golden queries OK.")
-        raise SystemExit(1 if probs else 0)
+    return items
 
-    if args.model:  # a fair comparison: every answer must come from this one model
-        os.environ["AID_MODEL"] = args.model
-        os.environ["AID_FALLBACK_MODELS"] = ""
-        os.environ.pop("AID_BACKUP_API_KEY", None)
-    from app.agent import OpenAICompatible, run_agent
-    model = OpenAICompatible()
-    model_name = args.model or os.environ.get("AID_MODEL", "gemini-3.8-flash") + " (+fallbacks)"
-    results, errors_in_row, stopped_at = [], 0, None
+
+def _ask(it: dict, db: SafeDB, model) -> dict:
+    """Run the agent on one question and score it. api_error = the AI never answered (not a real result)."""
+    from app.agent import run_agent
+    t0 = time.time()
+    final, sql_calls, err = None, 0, ""
+    for ev in run_agent(it["q"], db, model):
+        if ev["type"] == "sql":
+            sql_calls += 1
+        elif ev["type"] == "answer":
+            final = ev
+        elif ev["type"] == "error":
+            err = ev["message"]
+    api_error = bool(err and final is None)
+    ok, why = (False, f"API ERROR: {err[:120]}") if api_error else score(it, final, db)
+    return {"id": it["id"], "split": it.get("split", "dev"), "category": it["category"], "pass": ok,
+            "api_error": api_error, "why": why if not err else f"{why}; {err}",
+            "seconds": round(time.time() - t0, 1), "sql_calls": sql_calls,
+            "answer": (final or {}).get("answer", ""), "sql": (final or {}).get("sql", "")}
+
+
+def _run_all(items: list[dict], db: SafeDB, model, split: str) -> tuple[list[dict], str | None]:
+    """Ask every question. Stops after 3 API errors in a row (usually the free daily limit)."""
+    results, errors_in_row = [], 0
     for it in items:
-        t0 = time.time()
-        final, sql_calls, err = None, 0, ""
-        for ev in run_agent(it["q"], db, model):
-            if ev["type"] == "sql":
-                sql_calls += 1
-            elif ev["type"] == "answer":
-                final = ev
-            elif ev["type"] == "error":
-                err = ev["message"]
-        if err and final is None:
-            # the AI never answered (rate limit, quota, network): not a real result, and never a pass
-            ok, why = False, f"API ERROR: {err[:120]}"
-            errors_in_row += 1
-        else:
-            ok, why = score(it, final, db)
-            errors_in_row = 0
-        results.append({"id": it["id"], "split": it.get("split", "dev"), "category": it["category"], "pass": ok,
-                        "api_error": bool(err and final is None), "why": why if not err else f"{why}; {err}",
-                        "seconds": round(time.time() - t0, 1), "sql_calls": sql_calls,
-                        "answer": (final or {}).get("answer", ""), "sql": (final or {}).get("sql", "")})
-        print(f"{'PASS' if ok else 'ERROR' if results[-1]['api_error'] else 'FAIL'}  {it['id']:32s} {why}")
+        r = _ask(it, db, model)
+        results.append(r)
+        errors_in_row = errors_in_row + 1 if r["api_error"] else 0
+        print(f"{'PASS' if r['pass'] else 'ERROR' if r['api_error'] else 'FAIL'}  {it['id']:32s} {r['why']}")
         if errors_in_row >= 3:
-            stopped_at = it["id"]
             del results[-3:]  # those 3 never got an answer: leave them out so the score stays honest
             first = items[items.index(it) - 2]["id"]
             print("\nSTOPPED: the AI failed 3 times in a row (most likely the free daily limit).")
-            print(f"Resume later with:  python -m evals.run_evals --split {args.split} --start-from {first}")
-            break
+            print(f"Resume later with:  python -m evals.run_evals --split {split} --start-from {first}")
+            return results, it["id"]
         time.sleep(float(os.environ.get("AID_EVAL_PAUSE", "8")))  # free tiers allow only a few calls per minute
+    return results, None
 
-    if not results:
-        raise SystemExit("No question got a real answer, so there is no score. Try again later.")
+
+def _tally(results: list[dict], field: str) -> dict[str, list[int]]:
+    table: dict[str, list[int]] = {}
+    for r in results:
+        c = table.setdefault(r[field], [0, 0])
+        c[0] += r["pass"]
+        c[1] += 1
+    return table
+
+
+def _print_summary(results: list[dict], model_name: str, stopped_at: str | None) -> None:
     n, p = len(results), sum(r["pass"] for r in results)
     api_errors = sum(r["api_error"] for r in results)
-    cats, splits = {}, {}
-    for r in results:
-        for key, table in ((r["category"], cats), (r["split"], splits)):
-            c = table.setdefault(key, [0, 0])
-            c[0] += r["pass"]
-            c[1] += 1
     print(f"\nModel: {model_name}")
     print(f"Score: {p}/{n} = {100 * p / n:.0f}%" + (f"   (stopped early at {stopped_at})" if stopped_at else ""))
     if api_errors:
         print(f"  {api_errors} of these got no reply from the AI (API errors), so they count as fails.")
-    for s, (a, b) in sorted(splits.items()):
+    for s, (a, b) in sorted(_tally(results, "split").items()):
         print(f"  split {s:12s} {a}/{b}")
-    for c, (a, b) in sorted(cats.items()):
+    for c, (a, b) in sorted(_tally(results, "category").items()):
         print(f"  {c:18s} {a}/{b}")
 
+
+def _save(results: list[dict], model_name: str, split: str, stopped_at: str | None) -> None:
+    n, p = len(results), sum(r["pass"] for r in results)
     out = HERE / "results"
     out.mkdir(exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M")
-    meta = {"model": model_name, "split": args.split, "date": stamp, "score": p, "total": n,
-            "api_errors": api_errors, "stopped_at": stopped_at}
+    meta = {"model": model_name, "split": split, "date": stamp, "score": p, "total": n,
+            "api_errors": sum(r["api_error"] for r in results), "stopped_at": stopped_at}
     (out / f"{stamp}.json").write_text(json.dumps({**meta, "results": results}, indent=2, ensure_ascii=False), encoding="utf-8")
     md = [f"# AID eval {stamp}", "", f"Model: {model_name}", "", f"**Score: {p}/{n} ({100 * p / n:.0f}%)**", "",
           "| Split | Passed |", "|---|---|"]
-    md += [f"| {s} | {a}/{b} |" for s, (a, b) in sorted(splits.items())]
+    md += [f"| {s} | {a}/{b} |" for s, (a, b) in sorted(_tally(results, "split").items())]
     md += ["", "| Category | Passed |", "|---|---|"]
-    md += [f"| {c} | {a}/{b} |" for c, (a, b) in sorted(cats.items())]
+    md += [f"| {c} | {a}/{b} |" for c, (a, b) in sorted(_tally(results, "category").items())]
     md += ["", "| Question | Result | Why | Time | SQL calls |", "|---|---|---|---|---|"]
     md += [f"| {r['id']} | {'✅' if r['pass'] else '❌'} | {r['why']} | {r['seconds']}s | {r['sql_calls']} |" for r in results]
     (out / f"{stamp}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
     print(f"Saved evals/results/{stamp}.md")
+
+
+def main():
+    args = _args()
+    db = SafeDB()
+    items = _pick(args)
+    if args.check:
+        probs = check_golden(db, items)
+        print("\n".join(probs) or f"All {len(items)} golden queries OK.")
+        raise SystemExit(1 if probs else 0)
+    if args.model:  # a fair comparison: every answer must come from this one model
+        os.environ["AID_MODEL"] = args.model
+        os.environ["AID_FALLBACK_MODELS"] = ""
+        os.environ.pop("AID_BACKUP_API_KEY", None)
+    from app.agent import OpenAICompatible
+    model = OpenAICompatible()
+    model_name = args.model or os.environ.get("AID_MODEL", "gemini-3.8-flash") + " (+fallbacks)"
+    results, stopped_at = _run_all(items, db, model, args.split)
+    if not results:
+        raise SystemExit("No question got a real answer, so there is no score. Try again later.")
+    _print_summary(results, model_name, stopped_at)
+    _save(results, model_name, args.split, stopped_at)
 
 
 if __name__ == "__main__":

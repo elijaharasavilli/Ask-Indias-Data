@@ -86,14 +86,18 @@ class SafeDB:
         and can run in parallel threads (FastAPI serves requests from a thread pool)."""
         return self.con.cursor()
 
-    def query(self, sql: str, max_rows: int = MAX_ROWS, timeout: float = TIMEOUT_S) -> QueryResult:
+    def query(self, sql: str, max_rows: int = MAX_ROWS, timeout: float = TIMEOUT_S,
+              params: list | None = None) -> QueryResult:
+        """Run one checked SELECT. Values go in `params` (? placeholders), never into the SQL text."""
         sql = validate(sql)
-        wrapped = f"SELECT * FROM ({sql}) AS q LIMIT {max_rows + 1}"
+        # The SQL itself must be text here: this is the text-to-SQL path. validate() allowed exactly one
+        # SELECT, and the connection is read-only with no file or network access.
+        wrapped = f"SELECT * FROM ({sql}) AS q LIMIT ?"  # noqa: S608
         cur = self._cursor()
         timer = threading.Timer(timeout, cur.interrupt)  # stops only this query
         timer.start()
         try:
-            cur.execute(wrapped)
+            cur.execute(wrapped, [*(params or []), max_rows + 1])
             rows = cur.fetchall()
             cols = [d[0] for d in cur.description]
         except duckdb.InterruptException as e:
@@ -109,6 +113,20 @@ class SafeDB:
         with self._cursor() as cur:
             return [r[0] for r in cur.execute(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema='main' ORDER BY 1").fetchall()]
+
+    def table_ref(self, name: str) -> str:
+        """A table name, quoted, ready to put in SQL. Only names that exist in this database pass,
+        because table names can't be sent as ? parameters."""
+        if name not in self.tables():
+            raise UnsafeQuery(f"Unknown table: {name}")
+        return '"' + name.replace('"', '""') + '"'
+
+    def count(self, table: str) -> int:
+        return self.query(f"SELECT count(*) FROM {self.table_ref(table)}").rows[0][0]  # noqa: S608 - checked name
+
+    def sample(self, table: str, n: int) -> QueryResult:
+        """The first n rows of a table (the row limit is applied by query(), not written into the SQL)."""
+        return self.query(f"SELECT * FROM {self.table_ref(table)}", max_rows=n)  # noqa: S608 - checked name
 
     def columns(self, table: str) -> list[tuple[str, str]]:
         with self._cursor() as cur:

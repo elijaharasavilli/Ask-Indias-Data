@@ -94,8 +94,7 @@ def examples():
 def tables():
     out = []
     for t in db.tables():
-        n = db.query(f'SELECT count(*) AS n FROM "{t}"').rows[0][0]
-        out.append({"table": t, "rows": n, "columns": [c for c, _ in db.columns(t)],
+        out.append({"table": t, "rows": db.count(t), "columns": [c for c, _ in db.columns(t)],
                     "description": TABLE_NOTES.get(t, "")})
     return out
 
@@ -104,7 +103,7 @@ def tables():
 def sample(name: str):
     if name not in db.tables():  # only known tables; the name is never trusted into SQL otherwise
         raise HTTPException(404, "Unknown table")
-    res = db.query(f'SELECT * FROM "{name}" LIMIT 8')
+    res = db.sample(name, 8)
     return {"columns": res.columns, "rows": res.rows, "types": dict(db.columns(name))}
 
 
@@ -161,7 +160,8 @@ def logged(events, question: str, mode: str, follow_up: bool, llm=None):
             yield ev
     finally:  # also runs when the visitor closes the page mid-answer
         model = getattr(llm, "model", "") if llm is not None and mode == "ai" else ""
-        usage.log_question(qid, question, mode, ok, error, round(time.time() - started, 2), sql_calls, model, follow_up)
+        usage.log_question(qid, question, mode, ok, error=error, seconds=round(time.time() - started, 2),
+                           sql_calls=sql_calls, model=model, follow_up=follow_up)
 
 
 @app.post("/api/ask")

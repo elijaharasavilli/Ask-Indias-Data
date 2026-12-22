@@ -74,11 +74,13 @@ class UsageLog:
             log.warning("usage log error: %s", e)
             return [] if fetch else None
 
-    def log_question(self, qid: str, question: str, mode: str, ok: bool, error: str = "",
-                     seconds: float | None = None, sql_calls: int = 0, model: str = "", follow_up: bool = False):
+    def log_question(self, qid: str, question: str, mode: str, ok: bool, **details):
+        """details: error, seconds, sql_calls, model, follow_up (all optional)."""
+        d = {"error": "", "seconds": None, "sql_calls": 0, "model": "", "follow_up": False, **details}
         self._run("INSERT INTO questions (qid, asked_at, question, mode, ok, error, seconds, sql_calls, model, follow_up) "
                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                  (qid, time.time(), question[:500], mode, int(ok), error[:300], seconds, sql_calls, model[:80], int(follow_up)))
+                  (qid, time.time(), question[:500], mode, int(ok), str(d["error"])[:300], d["seconds"], d["sql_calls"],
+                   str(d["model"])[:80], int(d["follow_up"])))
 
     def known(self, qid: str) -> bool:
         return bool(self._run("SELECT 1 FROM questions WHERE qid = ?", (qid,), fetch=True))

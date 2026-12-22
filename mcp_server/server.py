@@ -32,7 +32,7 @@ from mcp.types import Icon, ToolAnnotations
 
 from app.catalog import RULES, TABLE_NOTES, schema_text
 from app.knowledge import search_docs
-from mcp_server import charts, telemetry
+from mcp_server import charts, factcheck, telemetry
 from mcp_server.data import (
     METRICS,
     PER_PERSON,
@@ -171,7 +171,7 @@ def compare_states(metric: MetricName, states: list[str] | None = None, top: int
                           f": lowest {len(rows)}" if not chosen else "")
     switch = _switch(metric, order, None if chosen else len(rows), [r["state_id"] for r in rows] if chosen else None)
     return {"metric": metric, "label": m["label"], "unit": m["unit"], "rows": rows, "reference": ref, "note": note,
-            "sources": srcs, "chart": charts.bar(title, m["unit"], rows, period, srcs, note, switch=switch, ref=ref)}
+            "sources": srcs, "chart": charts.bar(title, m["unit"], rows, period, srcs, note=note, switch=switch, ref=ref)}
 
 
 @apps.tool(resource_uri=CHART_URI, name="state_trend", title="Trend over the years", annotations=READ_ONLY,
@@ -231,20 +231,6 @@ HIGHER_IS_BETTER = {"literacy_rate_2011", "female_literacy_rate_2011", "measles_
                     "penta_dpt_vaccination_pct", "govt_beds_per_lakh", "govt_hospitals_per_lakh", "schools_per_lakh",
                     "teachers_per_lakh"}
 
-UNIT_SLIPS = {1000: "1000 times bigger", 0.001: "1000 times smaller", 100: "100 times bigger",
-              0.01: "100 times smaller", 10: "10 times bigger", 0.1: "10 times smaller",
-              10 ** 5: "1 lakh times bigger", 10 ** -5: "1 lakh times smaller"}
-
-
-def _claim_text(m: dict, claim: str, state: str, value, other: str, n: int) -> str:
-    label = m["label"].split(" (")[0].lower()
-    return {"value": f"{state}: {label} is {value:g} {m['unit']}" if value is not None else "",
-            "more_than": f"{state} has more {label} than {other}",
-            "less_than": f"{state} has less {label} than {other}",
-            "highest": f"{state} has the highest {label}",
-            "lowest": f"{state} has the lowest {label}",
-            "top_n": f"{state} is in the top {n} for {label}"}[claim]
-
 
 @apps.tool(resource_uri=CHART_URI, name="check_fact", title="Fact-check a claim", annotations=READ_ONLY,
            structured_output=True)
@@ -259,9 +245,6 @@ def check_fact(metric: MetricName, state: str,
     claim="highest" / "lowest": `state` is number 1 / last among all states. claim="top_n": in the top `n`.
     The answer always gives the official number, its period and source; if the claim is about another year,
     say it cannot be fully checked. For claims about change over time use state_trend."""
-    m = METRICS[metric]
-    vals = metric_values(metric)
-    names = _state_names()
     with fixable():
         sid = resolve_state(state)
         oid = resolve_state(other_state) if claim in ("more_than", "less_than") else ""
@@ -269,84 +252,8 @@ def check_fact(metric: MetricName, state: str,
         raise ToolError("claim='value' needs `value` (a number in the metric's unit).")
     if claim == "top_n" and n < 1:
         raise ToolError("claim='top_n' needs `n` (for example 5).")
-    srcs = sources(m["tables"])
-    claim_text = _claim_text(m, claim, names[sid], value, names.get(oid, ""), n)
-
-    def fact(i: str) -> dict:
-        v, period = vals[i]
-        rk, total = rank_of(metric, i)
-        return {"state": names[i], "state_id": i, "value": v, "unit": m["unit"], "period": period, "rank": rk,
-                "out_of": total}
-
-    def done(verdict: str, why: str, off: dict | None, other: dict | None = None, bars: list | None = None,
-             caveat: str = "", **extra) -> dict:
-        card = {"kind": "factcheck", "title": "Fact check", "verdict": verdict, "claim": claim_text, "explanation": why,
-                "caveat": caveat, "unit": m["unit"], "label": m["label"], "sources": srcs, "bars": bars or [],
-                "highlight": [names[sid]]}
-        out = {"metric": metric, "label": m["label"], "claim": claim, "claim_text": claim_text, "verdict": verdict,
-               "official": off, "explanation": why, "sources": srcs, "chart": card, **extra}
-        if other:
-            out["other"] = other
-        if caveat:
-            out["caveat"] = caveat
-        return out
-
-    for i in [sid] + ([oid] if oid else []):
-        if i not in vals:
-            return done("CANNOT CHECK", f"There is no {m['label'].lower()} figure for {names[i]}. "
-                        + metric_notes(metric, [names[i]]), None)
-    off = fact(sid)
-    caveat = f"Official figure is for {off['period']}. If the claim is about a different year, it cannot be fully checked."
-    if claim == "value":
-        o = off["value"]
-        diff_pct = abs(value - o) / abs(o) * 100 if o else (0.0 if value == 0 else 100.0)
-        tol = max(0.0, float(tolerance_pct))
-        verdict = "TRUE" if diff_pct <= tol else "MOSTLY TRUE" if diff_pct <= 3 * tol else "FALSE"
-        why = (f"Claimed {value:g} {m['unit']}; official {o:g} {m['unit']} ({off['period']}), "
-               f"{diff_pct:.1f}% {'off' if diff_pct else 'exact'}.")
-        if verdict == "FALSE" and o:
-            for factor, words in UNIT_SLIPS.items():
-                if abs(value / o / factor - 1) <= tol / 100:
-                    why += f" The claimed number is about {words} than the official one: probably a unit mix-up."
-                    break
-        bars = [{"x": "Claimed", "y": value}, {"x": f"Official ({off['period']})", "y": o}]
-        return done(verdict, why, off, bars=bars, caveat=caveat, difference_pct=round(diff_pct, 2))
-    if claim in ("more_than", "less_than"):
-        other = fact(oid)
-        if off["value"] == other["value"]:
-            verdict = "FALSE"
-        else:
-            verdict = "TRUE" if (off["value"] > other["value"]) == (claim == "more_than") else "FALSE"
-        word = "more" if claim == "more_than" else "less"
-        gap = off["value"] - other["value"]
-        why = (f"{off['state']}: {off['value']:g}, {other['state']}: {other['value']:g} {m['unit']} "
-               f"({off['period']}). Claim: {off['state']} has {word} -> {verdict}. Gap: {abs(gap):g} {m['unit']}.")
-        if off["period"] != other["period"]:
-            why += f" Careful: the two figures are from different periods ({off['period']} vs {other['period']})."
-        bars = [{"x": off["state"], "y": off["value"]}, {"x": other["state"], "y": other["value"]}]
-        return done(verdict, why, off, other, bars=bars, caveat=caveat)
-    rk, total = off["rank"], off["out_of"]
-    ranked = sorted(vals, key=lambda i: vals[i][0], reverse=(claim != "lowest"))
-    if claim == "highest":
-        ok = rk == 1
-        why = f"{off['state']} ranks {rk} of {total}."
-        if not ok:
-            why += f" Highest is {names[ranked[0]]} ({vals[ranked[0]][0]:g})."
-    elif claim == "lowest":
-        ok = ranked[0] == sid
-        why = f"{off['state']} ranks {rk} of {total} (1 = highest)."
-        if not ok:
-            why += f" Lowest is {names[ranked[0]]} ({vals[ranked[0]][0]:g})."
-    else:
-        ok = rk <= n
-        why = f"{off['state']} ranks {rk} of {total} (1 = highest), so it is {'' if ok else 'not '}in the top {n}."
-    if metric in ("students_per_teacher", "ptr_secondary"):
-        why += " Note: for this metric a LOWER number is better (fewer students per teacher)."
-    show = ranked[: max(5, n if claim == "top_n" else 5)]
-    if sid not in show:
-        show.append(sid)
-    bars = [{"x": names[i], "y": vals[i][0]} for i in show]
-    return done("TRUE" if ok else "FALSE", why, off, bars=bars, caveat=caveat)
+    claim_obj = factcheck.Claim(metric, claim, sid, oid, value, n, tolerance_pct)
+    return factcheck.check(claim_obj, metric_values(metric), _state_names())
 
 
 @apps.tool(resource_uri=CHART_URI, name="state_profile", title="State profile", annotations=READ_ONLY,
@@ -515,7 +422,7 @@ def describe_dataset(table: str, sample_rows: int = 5) -> dict[str, Any]:
     if table not in tables:
         raise ToolError(f"No table named {table!r}. Tables: {', '.join(tables)}")
     n = max(0, min(int(sample_rows), 20))
-    sample = d.query(f"SELECT * FROM {table} LIMIT {n}") if n else None  # name checked against the real list
+    sample = d.sample(table, n) if n else None
     return {"table": table, "about": TABLE_NOTES.get(table, ""),
             "columns": [{"name": c, "type": ty} for c, ty in d.columns(table)],
             "sample": as_table(sample) if sample else None, "sources": sources(tables_in(table))}

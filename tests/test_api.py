@@ -47,6 +47,14 @@ def test_insights_are_real_numbers():
     assert len(d["spark"]["values"]) == 21
 
 
+def test_home_page_towers_are_the_official_rice_numbers():
+    """The 3D map on the home page: million tonnes per state, only states that have a number."""
+    towers = client.get("/api/insights").json()["towers"]
+    assert list(towers)[0] == "UP" and towers["UP"] == 20.759 and towers["TG"] == 17.446
+    assert len(towers) == 31 and "LD" not in towers
+    assert all(v >= 0 for v in towers.values())
+
+
 def test_sample_only_known_tables():
     assert client.get("/api/tables/states/sample").json()["columns"][0] == "state_id"
     assert client.get('/api/tables/states;DROP/sample').status_code == 404

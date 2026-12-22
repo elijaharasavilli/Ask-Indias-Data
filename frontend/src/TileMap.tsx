@@ -1,32 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { Table } from "./api";
-
-// Tile-grid map: one square per state/UT, placed roughly where it is in India.
-// (A tile map avoids drawing official borders and keeps small states visible.)
-const TILES: [string, string, number, number][] = [
-  // [code, name, column, row]
-  ["JK", "Jammu and Kashmir", 2, 0], ["LA", "Ladakh", 3, 0],
-  ["PB", "Punjab", 2, 1], ["HP", "Himachal Pradesh", 3, 1],
-  ["CH", "Chandigarh", 2, 2], ["HR", "Haryana", 3, 2], ["UT", "Uttarakhand", 4, 2], ["AR", "Arunachal Pradesh", 8, 2],
-  ["RJ", "Rajasthan", 2, 3], ["DL", "Delhi", 3, 3], ["UP", "Uttar Pradesh", 4, 3], ["BR", "Bihar", 5, 3],
-  ["SK", "Sikkim", 6, 3], ["AS", "Assam", 7, 3], ["NL", "Nagaland", 8, 3],
-  ["GJ", "Gujarat", 1, 4], ["MP", "Madhya Pradesh", 3, 4], ["CT", "Chhattisgarh", 4, 4], ["JH", "Jharkhand", 5, 4],
-  ["WB", "West Bengal", 6, 4], ["ML", "Meghalaya", 7, 4], ["MN", "Manipur", 8, 4],
-  ["DH", "Dadra and Nagar Haveli and Daman and Diu", 1, 5], ["MH", "Maharashtra", 2, 5], ["TG", "Telangana", 3, 5],
-  ["OR", "Odisha", 5, 5], ["TR", "Tripura", 7, 5], ["MZ", "Mizoram", 8, 5],
-  ["GA", "Goa", 2, 6], ["KA", "Karnataka", 3, 6], ["AP", "Andhra Pradesh", 4, 6],
-  ["LD", "Lakshadweep", 1, 7], ["KL", "Kerala", 3, 7], ["TN", "Tamil Nadu", 4, 7], ["PY", "Puducherry", 5, 7],
-  ["AN", "Andaman and Nicobar Islands", 7, 7],
-];
-
-const key = (s: unknown) => String(s).toLowerCase().replace(/&/g, "and").replace(/[^a-z]/g, "");
-const LOOKUP = new Map<string, string>();
-for (const [code, name] of TILES) { LOOKUP.set(key(name), code); LOOKUP.set(key(code), code); }
+import TowerMap, { LayerKey } from "./TowerMap";
+import { TILES, layerLabel, niceUnit, stateCode, type View } from "./towers";
+import { usePhone } from "./useScreen";
 
 /** Which column holds states, and which number to colour by. null if this result is not per-state. */
 export function mapColumns(table: Table, preferred?: string): { state: number; value: number } | null {
   if (table.rows.length < 5) return null;
-  const state = table.columns.findIndex((_, i) => table.rows.filter((r) => LOOKUP.has(key(r[i]))).length >= Math.min(5, table.rows.length));
+  const state = table.columns.findIndex((_, i) => table.rows.filter((r) => stateCode(r[i])).length >= Math.min(5, table.rows.length));
   if (state < 0) return null;
   const numeric = (i: number) => i !== state && table.rows.every((r) => r[i] === null || typeof r[i] === "number");
   const pref = preferred ? table.columns.indexOf(preferred) : -1;
@@ -36,55 +17,49 @@ export function mapColumns(table: Table, preferred?: string): { state: number; v
 
 const fmt = (v: number) => (Math.abs(v) >= 1000 ? v.toLocaleString("en-IN", { maximumFractionDigits: 0 }) : String(+v.toFixed(2)));
 
+// A high camera, so towers in front never hide the states behind them.
+const LAPTOP: View = { w: 1012, h: 760, cx: 545, cy: 392, scale: 97, yaw: 11, pitch: 58, dist: 26, layer: 0.092, gap: 0.3 };
+const PHONE: View = { w: 354, h: 370, cx: 180, cy: 186, scale: 36.5, yaw: 8, pitch: 61, dist: 30, layer: 0.09, gap: 0.3 };
+
+/** The answer as a 3D map. It opens on the first row, because the query's own order puts the answer first. */
 export default function TileMap({ table, preferred, title }: { table: Table; preferred?: string; title?: string }) {
-  const cols = mapColumns(table, preferred);
-  const [hover, setHover] = useState<string | null>(null);
-  if (!cols) return null;
-  const values = new Map<string, number>();
-  for (const r of table.rows) {
-    const code = LOOKUP.get(key(r[cols.state]));
-    const v = r[cols.value];
-    if (code && typeof v === "number") values.set(code, v);
-  }
-  const nums = [...values.values()];
-  const min = Math.min(...nums), max = Math.max(...nums);
-  const t = (v: number) => (max === min ? 1 : (v - min) / (max - min));
-  const metric = table.columns[cols.value].replace(/_/g, " ");
-  const hovered = hover ? TILES.find((x) => x[0] === hover) : null;
+  const phone = usePhone();
+  const cols = useMemo(() => mapColumns(table, preferred), [table, preferred]);
+  const values = useMemo(() => {
+    const m = new Map<string, number>();
+    if (cols) for (const r of table.rows) {
+      const code = stateCode(r[cols.state]), v = r[cols.value];
+      if (code && typeof v === "number") m.set(code, v);
+    }
+    return m;
+  }, [table, cols]);
+  const [picked, setPicked] = useState<string | null>(() => [...values.keys()][0] ?? null);
+  if (!cols || !values.size) return null;
+
+  const nums = [...values.values()], min = Math.min(...nums), max = Math.max(...nums);
+  const column = table.columns[cols.value], metric = column.replace(/_/g, " ").replace(/^pct /, "% ");
+  const flat = min < 0;
+  const unit = niceUnit(max, 15);
+  const name = TILES.find((t) => t[0] === picked)?.[1];
+  const v = picked ? values.get(picked) : undefined;
+  const big = v === undefined ? "–" : fmt(v);
 
   return (
     <figure className="card tilemap">
       <figcaption>{title ?? metric} <span>· tile map, one square per state</span></figcaption>
-      <div className="tm-wrap">
-        <svg viewBox="0 0 9 8" role="img" aria-label={`Map of ${metric} by state`}>
-          {TILES.map(([code, name, c, r], i) => {
-            const v = values.get(code);
-            const has = v !== undefined;
-            return (
-              <g key={code} transform={`translate(${c} ${r})`} onMouseEnter={() => setHover(code)} onMouseLeave={() => setHover(null)}
-                onFocus={() => setHover(code)} onBlur={() => setHover(null)} tabIndex={0}
-                aria-label={`${name}: ${has ? fmt(v) : "no data"}`} style={{ animationDelay: `${i * 18}ms` }} className="tm-tile">
-                <rect x={0.05} y={0.05} width={0.9} height={0.9} rx={0.14}
-                  fill={has ? `rgba(198,244,50,${0.12 + 0.88 * t(v)})` : "transparent"}
-                  stroke={hover === code ? "#fff" : has ? "rgba(198,244,50,0.25)" : "rgba(255,255,255,0.12)"}
-                  strokeWidth={hover === code ? 0.05 : 0.02} strokeDasharray={has ? undefined : "0.06 0.06"} />
-                <text x={0.5} y={0.58} textAnchor="middle" fontSize={0.26}
-                  fill={has && t(v) > 0.55 ? "#0b0b0c" : "rgba(255,255,255,0.7)"}>{code}</text>
-              </g>
-            );
-          })}
-        </svg>
-        <div className="tm-side">
-          <div className="tm-read">
-            {hovered ? (<><b>{hovered[1]}</b><span>{values.has(hovered[0]) ? `${fmt(values.get(hovered[0])!)} ${metric}` : "no data"}</span></>)
-              : (<><b>Hover a state</b><span>{values.size} states with data</span></>)}
-          </div>
-          <div className="tm-legend">
-            <div className="bar" />
-            <div className="ends"><span>{fmt(min)}</span><span>{fmt(max)}</span></div>
-            <small>Dashed squares: no data for this question.</small>
-          </div>
+      <div className="tm-read">
+        <b>{name}</b>
+        <strong className={big.length > 6 ? "long" : ""}>{big}</strong>
+        <span>{v === undefined ? "no data" : metric}</span>
+      </div>
+      <TowerMap values={values} unit={unit} view={phone ? PHONE : LAPTOP} flat={flat} emptyCodes selected={picked} onSelect={setPicked}
+        label={`Map of ${metric} by state`} describe={(_, n, x) => `${n}: ${x === null ? "no data" : `${fmt(x)} ${metric}`}`} />
+      <div className="tm-legend">
+        <div>
+          {!flat && <LayerKey>{layerLabel(unit, column)}</LayerKey>}
+          {values.size < TILES.length && <small>{values.size} states with data. Dashed squares: no data for this question.</small>}
         </div>
+        <div className="tm-scale"><div className="bar" /><div className="ends"><span>{fmt(min)}</span><span>{fmt(max)}</span></div></div>
       </div>
     </figure>
   );

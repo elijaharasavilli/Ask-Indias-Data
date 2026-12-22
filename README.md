@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-198%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-219%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -27,9 +27,9 @@ https://github.com/user-attachments/assets/096434e6-e886-401c-9031-4665e12a51fd
 > Uttar Pradesh produced 20.8 million tonnes, followed by Telangana (17.4), West Bengal (16.0), Punjab (14.4) and Chhattisgarh (10.4).
 > *Source: RBI Handbook of Statistics on Indian States, Table 58 (Ministry of Agriculture).*
 
-| Live agent steps, chart and source | India tile map |
+| Live agent steps, chart and source | India as a 3D tile map |
 |---|---|
-| <img src="docs/answer.jpg" alt="Answer with chart" /> | <img src="docs/map.jpg" alt="Tile map of beds per lakh" /> |
+| <img src="docs/answer.jpg" alt="Answer with chart" /> | <img src="docs/map.jpg" alt="3D tile map of beds per lakh" /> |
 | **Definitions from the knowledge base (RAG)** | **Mobile** |
 | <img src="docs/rag.jpg" alt="RAG answer" /> | <img src="docs/mobile-answer.jpg" alt="Mobile" width="260" /> |
 
@@ -116,9 +116,9 @@ flowchart LR
 | `app/demo.py` | 7 reviewed examples that run with no API key |
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit (real visitor IP, `app/clientip.py`), and the MCP server at `/mcp` |
 | `mcp_server/` | MCP server: 12 tools, 4 prompts, chart / map / card app (MCP Apps), usage log, one-click `.mcpb` build (`scripts/build_mcpb.py`) ([docs/MCP.md](docs/MCP.md)) |
-| `frontend/` | React + Vite + Recharts: agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export |
+| `frontend/` | React + Vite + Recharts: 3D tile map drawn with plain SVG maths (one layer = one real unit), agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export, 11 tests |
 | `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review, and the same benchmark through MCP (`run_mcp_evals.py`) |
-| `tests/` | 198 tests: MCP server over the real protocol and over HTTP (94), data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `tests/` | 208 tests: MCP server over the real protocol and over HTTP (94), data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Tested under chaos
 
@@ -136,7 +136,8 @@ two real bugs, both fixed and now covered by tests:
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 198 tests
+python -m pytest -q                  # 208 tests
+cd frontend && npm install && npm test && cd ..   # 11 tests of the 3D map
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000
 cd frontend && npm install && npm run dev   # open http://localhost:5173

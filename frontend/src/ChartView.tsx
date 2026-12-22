@@ -2,10 +2,12 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { Chart, Table } from "./api";
+import BlockBars from "./BlockBars";
+import { usePhone } from "./useScreen";
 
 const LIME = "#C6F432";
 const GRID = "rgba(255,255,255,0.07)";
-const AXIS = { stroke: "rgba(255,255,255,0.35)", fontSize: 11, fontFamily: "JetBrains Mono, monospace" };
+const AXIS = { stroke: "none", fill: "#a9a9ae", fontSize: 12, fontFamily: "JetBrains Mono, monospace" };
 
 // Short labels so long state names fit on small screens.
 const SHORT: Record<string, string> = {
@@ -35,18 +37,23 @@ function Tip({ active, payload, label }: { active?: boolean; payload?: { name: s
 }
 
 export default function ChartView({ chart, table }: { chart: Chart; table: Table }) {
+  const phone = usePhone();
   if (chart.type === "none" || !chart.x || !chart.y?.length || !table.rows.length) return null;
   const data = table.rows.map((r) => Object.fromEntries(table.columns.map((c, i) => [c, r[i]])));
   const y = chart.y[0];
-  const manyBars = chart.type === "bar" && data.length > 8;
+  const manyBars = chart.type === "bar" && data.length > (phone ? 5 : 8);
+  const x = chart.x;
+  // A few positive numbers: stack them from the same layers as the 3D map.
+  if (chart.type === "bar" && data.length <= (phone ? 5 : 8) && data.every((d) => typeof d[y] === "number" && (d[y] as number) > 0))
+    return <BlockBars rows={data.map((d) => [short(d[x]), d[y] as number])} column={y} title={chart.title} phone={phone} />;
   // Emphasise the first row (the query's own order puts the answer first: top OR lowest);
   // the rest stay softer so the eye goes to the answer.
   const cells = data.map((_, i) => <Cell key={i} fill={LIME} fillOpacity={i === 0 ? 1 : 0.5} />);
 
   return (
     <figure className="card chart">
-      {chart.title && <figcaption>{chart.title}</figcaption>}
-      <ResponsiveContainer width="100%" height={manyBars ? Math.max(260, data.length * 24) : 300}>
+      {chart.title && <figcaption><span>{chart.title}</span></figcaption>}
+      <ResponsiveContainer width="100%" height={manyBars ? Math.max(260, data.length * 26) : phone ? 300 : 420}>
         {chart.type === "line" ? (
           <LineChart data={data} margin={{ top: 10, right: 16, bottom: 0, left: 0 }}>
             <CartesianGrid stroke={GRID} vertical={false} />
@@ -65,10 +72,10 @@ export default function ChartView({ chart, table }: { chart: Chart; table: Table
             <Scatter data={data} fill={LIME} fillOpacity={0.85} animationDuration={900} />
           </ScatterChart>
         ) : manyBars ? (
-          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 16, bottom: 0, left: 0 }}>
+          <BarChart data={data} layout="vertical" margin={{ top: 0, right: 26, bottom: 0, left: 0 }}>
             <CartesianGrid stroke={GRID} horizontal={false} />
             <XAxis type="number" tick={AXIS} tickLine={false} axisLine={false} tickFormatter={fmt} />
-            <YAxis type="category" dataKey={chart.x} tick={{ ...AXIS, fontSize: 10 }} tickLine={false} axisLine={false} width={112} interval={0} tickFormatter={short} />
+            <YAxis type="category" dataKey={chart.x} tick={{ ...AXIS, fontSize: 11 }} tickLine={false} axisLine={false} width={118} interval={0} tickFormatter={short} />
             <Tooltip content={<Tip />} cursor={{ fill: "rgba(255,255,255,0.04)" }} />
             <Bar dataKey={y} fill={LIME} radius={[0, 4, 4, 0]} animationDuration={900}>{cells}</Bar>
           </BarChart>

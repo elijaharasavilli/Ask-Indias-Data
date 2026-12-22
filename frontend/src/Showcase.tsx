@@ -1,14 +1,19 @@
 import { useEffect, useState } from "react";
+import { calm } from "./useScreen";
 
 export type Insight = { value: string; label: string; ask: string };
-export type Insights = { facts: Insight[]; spark: { label: string; values: number[] } };
+/** towers = million tonnes of rice per state code, for the 3D map */
+export type Insights = { facts: Insight[]; spark: { label: string; values: number[] }; towers: Record<string, number> };
+
+/** Automated tests in the repo (Python + the 3D map). Shown on the page, so keep it true: README says how to count. */
+export const TESTS = 219;
 
 /** Tiny line chart drawn with SVG (no library), animating its stroke in. */
-export function Spark({ values, h = 56 }: { values: number[]; h?: number }) {
+export function Spark({ values, h = 80 }: { values: number[]; h?: number }) {
   if (values.length < 2) return null;
   const w = 220;
   const min = Math.min(...values), max = Math.max(...values);
-  const pts = values.map((v, i) => [(i / (values.length - 1)) * w, h - 6 - ((v - min) / (max - min || 1)) * (h - 12)]);
+  const pts = values.map((v, i) => [3 + (i / (values.length - 1)) * (w - 7), h - 6 - ((v - min) / (max - min || 1)) * (h - 12)]);
   const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`).join(" ");
   const [lx, ly] = pts[pts.length - 1];
   return (
@@ -19,9 +24,9 @@ export function Spark({ values, h = 56 }: { values: number[]; h?: number }) {
           <stop offset="1" stopColor="#C6F432" stopOpacity="0" />
         </linearGradient>
       </defs>
-      <path d={`${d} L${w} ${h} L0 ${h} Z`} fill="url(#sparkfill)" className="spark-fill" />
-      <path d={d} fill="none" stroke="#C6F432" strokeWidth="2" pathLength={1} className="spark-line" />
-      <circle cx={lx} cy={ly} r="3.5" fill="#C6F432" className="spark-dot" />
+      <path d={`${d} L${lx} ${h} L3 ${h} Z`} fill="url(#sparkfill)" className="spark-fill" />
+      <path d={d} fill="none" stroke="#C6F432" strokeWidth="1.6" strokeLinejoin="round" pathLength={1} className="spark-line" />
+      <circle cx={lx} cy={ly} r="3" fill="#C6F432" className="spark-dot" />
     </svg>
   );
 }
@@ -29,16 +34,16 @@ export function Spark({ values, h = 56 }: { values: number[]; h?: number }) {
 const DEMO_STEPS = ["Reading your question", "Choosing tables: rice_production", "SELECT state_name, production …", "Got 5 rows", "Writing the answer"];
 
 /** The three "product shot" cards under the hero. The console replays a fake trace on a loop. */
-export function Showcase({ insights, tests, onAsk }: { insights: Insights | null; tests: string; onAsk: (id: string) => void }) {
+export function Showcase({ insights, onAsk }: { insights: Insights | null; onAsk: (id: string) => void }) {
   const [n, setN] = useState(0);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { setN(DEMO_STEPS.length); return; }
+    if (calm()) { setN(DEMO_STEPS.length); return; }
     const id = setInterval(() => setN((v) => (v >= DEMO_STEPS.length + 2 ? 0 : v + 1)), 700);
     return () => clearInterval(id);
   }, []);
   const top = insights?.facts[0];
   return (
-    <div className="showcase" aria-hidden="false">
+    <div className="showcase">
       <div className="sc card">
         <div className="sc-head"><i className="dot" />Agent trace<span>live</span></div>
         <ol className="sc-steps">
@@ -53,7 +58,7 @@ export function Showcase({ insights, tests, onAsk }: { insights: Insights | null
         <p>{top ? "Uttar Pradesh. Tap to see the top 5 →" : ""}</p>
       </button>
       <div className="sc card">
-        <div className="sc-head"><i className="dot" />{insights?.spark.label ?? "Trend"}<span>{tests}</span></div>
+        <div className="sc-head"><i className="dot" />{insights?.spark.label ?? "Trend"}<span>{TESTS} tests</span></div>
         {insights && <Spark values={insights.spark.values} />}
         <div className="sc-foot"><span>2004-05</span><span>2024-25</span></div>
       </div>
@@ -63,7 +68,7 @@ export function Showcase({ insights, tests, onAsk }: { insights: Insights | null
 
 /** Horizontally scrolling strip of real facts. Each one runs its example question. */
 export function InsightStrip({ facts, onAsk }: { facts: Insight[]; onAsk: (id: string) => void }) {
-  if (!facts.length) return null;
+  if (!facts.length) return <div className="strip" aria-hidden />;
   const loop = [...facts, ...facts];
   return (
     <div className="strip" role="list" aria-label="Facts from the data">

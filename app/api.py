@@ -146,7 +146,10 @@ def _insights():
     r = q("SELECT literacy_rate_pct FROM census_2011 WHERE state_id='KL'")[0]
     out.append({"value": f"{r[0]:.0f}%", "label": "literacy in Kerala, Census 2011", "ask": "literacy-teachers"})
     spark = [x[0] for x in q("SELECT production_thousand_tonnes FROM rice_production WHERE state_id='PB' ORDER BY start_year")]
-    return {"facts": out, "spark": {"label": "Punjab rice, 2004-25", "values": spark}}
+    towers = {c: round(v / 1000, 3) for c, v in q(
+        "SELECT state_id, production_thousand_tonnes FROM rice_production "
+        "WHERE crop_year='2024-25' AND production_thousand_tonnes IS NOT NULL ORDER BY 2 DESC")}
+    return {"facts": out, "spark": {"label": "Punjab rice, 2004-25", "values": spark}, "towers": towers}
 
 
 def sse(events):

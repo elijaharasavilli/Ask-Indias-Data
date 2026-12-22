@@ -20,7 +20,7 @@ export default function Palette({ open, onClose, examples, onAsk, aiOn }: {
   const pick = (k: number) => { const it = items[k]; if (it) { onAsk(it.question); onClose(); } };
   return (
     <div className="pal-bg" onMouseDown={onClose}>
-      <div className="pal card" role="dialog" aria-modal="true" aria-label="Ask or search examples" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="pal" role="dialog" aria-modal="true" aria-label="Ask or search examples" onMouseDown={(e) => e.stopPropagation()}>
         <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={aiOn ? "Ask anything, or search examples…" : "Search example questions…"}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();

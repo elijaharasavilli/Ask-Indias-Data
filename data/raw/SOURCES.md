@@ -16,4 +16,11 @@ the build and CI work even when government websites block automated downloads.
 The Office of the Registrar General asks for permission before reproduction, so it is downloaded
 from censusindia.gov.in by `scripts/download_data.py`.
 
-Reproduction does not imply endorsement by RBI, MoSPI, the Ministry of Education or NCRB.
+`AID-derived-census-2011-state-counts.csv` is not that file. It holds only the 13 state-level totals AID
+computes with (households, population, ages 0 to 6, literates, workers, by sex, plus rural population),
+summed by AID from the Census 2011 PCA, one row per state. Source: Office of the Registrar General &
+Census Commissioner, India. The census site refuses some servers (GitHub Actions, Render), so builds
+there use these totals; with the original file present, the build reads the original. Made with
+`python -m etl.build --export-census`.
+
+Reproduction does not imply endorsement by RBI, MoSPI, the Ministry of Education, NCRB or the Office of the Registrar General.

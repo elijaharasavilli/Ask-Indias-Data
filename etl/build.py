@@ -159,18 +159,42 @@ def t_vaccination() -> pd.DataFrame:
                                       "pct_polio", "pct_measles"])
 
 
-def t_census() -> pd.DataFrame:
-    rs = rows(find("*DDW_PCA0000_2011*.xlsx"))
-    h = rs[0]
-    df = pd.DataFrame(rs[1:], columns=h)
+CENSUS_FILE = "*DDW_PCA0000_2011*.xlsx"
+CENSUS_CSV = "AID-derived-census-2011-state-counts.csv"
+CENSUS_COUNTS = ["No_HH", "TOT_P", "TOT_M", "TOT_F", "P_06", "M_06", "F_06", "P_LIT", "M_LIT", "F_LIT",
+                 "TOT_WORK_P", "MAIN_CL_P", "MAIN_AL_P"]
+
+
+def census_counts_from_xlsx() -> pd.DataFrame:
+    """State totals (and rural population) from the Census 2011 Primary Census Abstract file."""
+    rs = rows(find(CENSUS_FILE))
+    df = pd.DataFrame(rs[1:], columns=rs[0])
     df = df[df["Level"] == "STATE"]
-    keep = ["No_HH", "TOT_P", "TOT_M", "TOT_F", "P_06", "M_06", "F_06", "P_LIT", "M_LIT", "F_LIT",
-            "TOT_WORK_P", "MAIN_CL_P", "MAIN_AL_P"]
-    df[keep] = df[keep].apply(pd.to_numeric)
+    df[CENSUS_COUNTS] = df[CENSUS_COUNTS].apply(pd.to_numeric)
     df["state_id"] = df["Name"].map(state_id)
-    tot = df[df["TRU"] == "Total"].groupby("state_id")[keep].sum()   # DNH + Daman&Diu add up to DH
+    tot = df[df["TRU"] == "Total"].groupby("state_id")[CENSUS_COUNTS].sum()   # DNH + Daman&Diu add up to DH
     rural = df[df["TRU"] == "Rural"].groupby("state_id")["TOT_P"].sum().rename("rural_population")
-    t = tot.join(rural).reset_index()
+    return tot.join(rural).reset_index()
+
+
+def census_counts() -> pd.DataFrame:
+    """The original Census file when it is in data/raw, else AID's small extract of the same state totals.
+
+    censusindia.gov.in refuses some servers (GitHub, Render), so builds there use the extract."""
+    if glob.glob(str(RAW / CENSUS_FILE)):
+        return census_counts_from_xlsx()
+    return pd.read_csv(RAW / CENSUS_CSV)
+
+
+def export_census_counts() -> Path:
+    """Write the state totals AID uses to data/raw/AID-derived-census-2011-state-counts.csv."""
+    out = RAW / CENSUS_CSV
+    census_counts_from_xlsx().to_csv(out, index=False)
+    return out
+
+
+def t_census() -> pd.DataFrame:
+    t = census_counts()
     t["urban_population"] = t["TOT_P"] - t["rural_population"]
     t["literacy_rate_pct"] = (100 * t["P_LIT"] / (t["TOT_P"] - t["P_06"])).round(2)
     t["male_literacy_pct"] = (100 * t["M_LIT"] / (t["TOT_M"] - t["M_06"])).round(2)
@@ -236,6 +260,11 @@ def build(db_path: Path = DB) -> duckdb.DuckDBPyConnection:
 
 
 if __name__ == "__main__":
+    import sys
+
+    if "--export-census" in sys.argv:  # once, on a computer that has the original Census file
+        print("wrote", export_census_counts())
+        raise SystemExit(0)
     con = build()
     for (t,) in con.execute("SELECT table_name FROM information_schema.tables ORDER BY 1").fetchall():
         n = con.table(t).shape[0]

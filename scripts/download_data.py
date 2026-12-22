@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 RAW = Path(__file__).resolve().parent.parent / "data" / "raw"
+CENSUS_EXTRACT = "AID-derived-census-2011-state-counts.csv"  # state totals, made by: python -m etl.build --export-census
 FILES = {
     "58T_111220250E85BAD71CD64324A6F4E28DD0A05129.XLSX": "https://rbidocs.rbi.org.in/rdocs/Publications/DOCs/58T_111220250E85BAD71CD64324A6F4E28DD0A05129.XLSX",
     "102T_11122025C0C87B2909234302A1F4A52A9A42E4DF.XLSX": "https://rbidocs.rbi.org.in/rdocs/Publications/DOCs/102T_11122025C0C87B2909234302A1F4A52A9A42E4DF.XLSX",
@@ -33,7 +34,12 @@ if __name__ == "__main__":
                     dest.write_bytes(r.read())
                 break
             except OSError as e:
-                if attempt == 2:
-                    raise SystemExit(f"Could not download {name}: {e}") from e
-                time.sleep(5 * (attempt + 1))
+                if attempt < 2:
+                    time.sleep(5 * (attempt + 1))
+                    continue
+                if name.startswith("DDW_PCA") and (RAW / CENSUS_EXTRACT).exists():
+                    # censusindia.gov.in refuses some servers (GitHub, Render): the build uses AID's extract
+                    print(f"census site refused ({e}); using {CENSUS_EXTRACT}")
+                    break
+                raise SystemExit(f"Could not download {name}: {e}") from e
     print("Done. Now run: python -m etl.build")

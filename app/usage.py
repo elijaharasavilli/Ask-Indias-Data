@@ -32,6 +32,11 @@ SCHEMA = [
     """CREATE TABLE IF NOT EXISTS mcp_calls (
         called_at DOUBLE PRECISION NOT NULL, tool TEXT NOT NULL, ok INTEGER NOT NULL,
         ms DOUBLE PRECISION, client TEXT, error TEXT)""",
+    # Pointsman gateway: one row per AI call of the site. target = the model that answered.
+    # attempts > 1 with ok = 1 means Pointsman saved the call by switching.
+    """CREATE TABLE IF NOT EXISTS gateway_calls (
+        called_at DOUBLE PRECISION NOT NULL, target TEXT, attempts INTEGER, ok INTEGER NOT NULL,
+        ms DOUBLE PRECISION, status INTEGER, error TEXT)""",
 ]
 
 
@@ -124,6 +129,28 @@ class UsageLog:
                 "success_pct": round(100 * ok / len(rows), 1) if rows else None,
                 "median_ms": pct(0.5), "p95_ms": pct(0.95), "by_tool": top(by_tool), "by_client": top(by_client),
                 "storage": "postgres" if self.pg else "sqlite"}
+
+    def log_gateway_call(self, target: str, attempts: int, ok: bool, ms: float | None = None, status: int = 200,
+                         error: str = ""):
+        self._run("INSERT INTO gateway_calls (called_at, target, attempts, ok, ms, status, error) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                  (time.time(), target[:80], attempts, int(ok), ms, status, error[:300]))
+
+    def gateway_stats(self, days: int = 30) -> dict:
+        """Real numbers for Pointsman in front of AID: calls, calls saved by a switch, failures, speed, models."""
+        since = time.time() - days * 86400
+        rows = self._run("SELECT target, attempts, ok, ms FROM gateway_calls WHERE called_at >= ?", (since,), fetch=True)
+        ok_ms = sorted(m for _, _, k, m in rows if k and m is not None)
+        pct = lambda p: round(ok_ms[min(len(ok_ms) - 1, int(len(ok_ms) * p))]) if ok_ms else None  # noqa: E731
+        by_model: dict[str, int] = {}
+        for target, _, k, _ in rows:
+            if k and target:
+                by_model[target] = by_model.get(target, 0) + 1
+        ok = sum(1 for _, _, k, _ in rows if k)
+        return {"days": days, "calls": len(rows), "ok": ok, "failed": len(rows) - ok,
+                "saved_by_switch": sum(1 for _, a, k, _ in rows if k and (a or 0) > 1),
+                "success_pct": round(100 * ok / len(rows), 1) if rows else None,
+                "median_ms": pct(0.5), "p95_ms": pct(0.95),
+                "by_model": dict(sorted(by_model.items(), key=lambda kv: -kv[1]))}
 
     def thumbs_down(self, limit: int = 200) -> list[tuple]:
         return self._run("SELECT q.question, f.note, q.mode, q.model, q.error, f.given_at FROM feedback f "

@@ -6,7 +6,7 @@ export type Insight = { value: string; label: string; ask: string };
 export type Insights = { facts: Insight[]; spark: { label: string; values: number[] }; towers: Record<string, number> };
 
 /** Automated tests in the repo (Python + the 3D map). Shown on the page, so keep it true: README says how to count. */
-export const TESTS = 219;
+export const TESTS = 225;
 
 /** Tiny line chart drawn with SVG (no library), animating its stroke in. */
 export function Spark({ values, h = 80 }: { values: number[]; h?: number }) {

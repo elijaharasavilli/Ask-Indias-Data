@@ -10,3 +10,4 @@ pytest>=8.0
 psycopg[binary]>=3.2
 mcp>=2.3,<3
 sentry-sdk>=2.0
+pointsman @ https://github.com/elijaharasavilli/pointsman/archive/8adbf4cab5a550fb4d433f8e1c1ff1c800b717ef.zip  # LLM gateway in front of the AI models (AID_GATEWAY=pointsman)

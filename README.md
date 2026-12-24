@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-219%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-225%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -98,7 +98,8 @@ flowchart LR
     U[React UI] -- question + history --> A[FastAPI /api/ask]
     A -- SSE: steps, SQL, rows --> U
     A --> G[Agent loop]
-    G <--> L[LLM: Gemini / Groq / OpenAI<br/>OpenAI-compatible API]
+    G <--> P[Pointsman gateway /gw<br/>failover + answer checks]
+    P <--> L[LLM: Gemini / Groq / OpenAI<br/>OpenAI-compatible API]
     G -- run_sql --> D[(DuckDB<br/>read-only)]
     G -- search_docs --> K[Knowledge base<br/>BM25]
     G -- final_answer --> V[Server re-runs final SQL]
@@ -113,12 +114,13 @@ flowchart LR
 | `app/catalog.py` | Table, unit and period descriptions given to the model |
 | `app/knowledge.py`, `knowledge/` | BM25 retrieval over definitions and caveats (RAG) |
 | `app/agent.py` | Tool-calling loop: `run_sql`, `search_docs`, `final_answer`, with follow-up memory |
+| `app/gateway.py` | Puts [Pointsman](https://github.com/elijaharasavilli/pointsman) in front of the models: mounted at `/gw`, keeps one model per question, logs every call |
 | `app/demo.py` | 7 reviewed examples that run with no API key |
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit (real visitor IP, `app/clientip.py`), and the MCP server at `/mcp` |
 | `mcp_server/` | MCP server: 12 tools, 4 prompts, chart / map / card app (MCP Apps), usage log, one-click `.mcpb` build (`scripts/build_mcpb.py`) ([docs/MCP.md](docs/MCP.md)) |
 | `frontend/` | React + Vite + Recharts: 3D tile map drawn with plain SVG maths (one layer = one real unit), agent timeline, chart/map/table/SQL tabs, ⌘K palette, share links, CSV export, 11 tests |
 | `evals/` | 105-question benchmark (dev + holdout), runner, model comparison, feedback review, and the same benchmark through MCP (`run_mcp_evals.py`) |
-| `tests/` | 208 tests: MCP server over the real protocol and over HTTP (94), data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
+| `tests/` | 214 tests: MCP server over the real protocol and over HTTP (94), data vs official figures, usage log and feedback, SQL attacks, agent loop with a fake model, real client against a fake OpenAI server, parallel queries, retrieval quality, API, eval scorer |
 
 ## Tested under chaos
 
@@ -130,13 +132,25 @@ two real bugs, both fixed and now covered by tests:
   happened in production when `gemini-2.5-flash` was retired
 - a **200 reply with no choices** crashed with `IndexError` instead of being retried
 
+## Every AI call goes through Pointsman
+
+The live site sends its AI calls through [Pointsman](https://github.com/elijaharasavilli/pointsman), my LLM gateway.
+It runs inside this same service at `/gw`, so it costs no extra hosting. When Gemini is busy, slow or sends a broken
+tool call, Pointsman switches to the next model and the visitor only sees a short note. Once a model has answered,
+the rest of that question stays on it, because Gemini's thought signatures only work with the model that made them.
+
+Only the service itself can call the gateway: requests from outside get 401, so nobody can use the keys.
+Every call is logged, and the real totals are public at [`/api/stats`](https://ask-indias-data.onrender.com/api/stats)
+under `gateway`: calls, calls saved by a switch, failures, speed and which models answered.
+Set `AID_GATEWAY=off` to call the models directly.
+
 ## Run it locally
 
 ```bash
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 208 tests
+python -m pytest -q                  # 214 tests
 cd frontend && npm install && npm test && cd ..   # 11 tests of the 3D map
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000

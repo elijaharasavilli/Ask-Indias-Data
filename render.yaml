@@ -15,6 +15,11 @@ services:
         sync: false
       - key: AID_MODEL
         value: gemini-3.8-flash
+      # Every AI call goes through Pointsman (github.com/elijaharasavilli/pointsman), mounted at /gw in this
+      # same service: it switches models when one is busy and checks each answer. Real numbers: /api/stats.
+      # Set to "off" to call the models directly like before.
+      - key: AID_GATEWAY
+        value: pointsman
       - key: AID_RATE_PER_MIN
         value: "6"
       # India Data MCP server: served by this same service at https://<this site>/mcp

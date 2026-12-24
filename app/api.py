@@ -5,7 +5,8 @@ GET  /api/examples   -> example questions for the UI chips
 GET  /api/tables     -> tables and row counts (for the "Data" panel)
 POST /api/ask        -> Server-Sent Events stream of agent steps, ending with the answer
 POST /api/feedback   -> thumbs up/down on an answer (by its qid)
-GET  /api/stats      -> public usage numbers: questions, answer rate, speed, thumbs (no question text)
+GET  /api/stats      -> public usage numbers: questions, answer rate, speed, thumbs (no question text),
+                        plus the Pointsman gateway numbers when AID_GATEWAY=pointsman
 Static files from frontend/dist are served at / when present (one container for everything).
 """
 from __future__ import annotations
@@ -24,7 +25,8 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from app.agent import OpenAICompatible, has_api_key, run_agent
+from app import gateway
+from app.agent import has_api_key, run_agent
 from app.cache import AnswerCache
 from app.catalog import TABLE_NOTES
 from app.clientip import client_ip
@@ -192,10 +194,10 @@ def ask(body: Ask, request: Request):
     elif rate_limited(ip):
         raise HTTPException(429, "Too many questions. Please wait a minute.")
     elif body.history:
-        llm = OpenAICompatible()
+        llm = gateway.make_llm(usage)
         stream, mode = run_agent(body.question, db, llm, [t.model_dump() for t in body.history]), "ai"
     else:
-        llm = OpenAICompatible()
+        llm = gateway.make_llm(usage)
         stream, mode = cache.record(body.question, run_agent(body.question, db, llm)), "ai"
     stream = logged(stream, body.question, mode, bool(body.history), llm)
     return StreamingResponse(sse(stream), media_type="text/event-stream",
@@ -215,7 +217,10 @@ def feedback(body: Feedback, request: Request):
 
 @app.get("/api/stats")
 def stats():
-    return usage.stats()
+    out = usage.stats()
+    if gateway.enabled():
+        out["gateway"] = {"name": "pointsman", **usage.gateway_stats()}
+    return out
 
 
 # India Data MCP server on the same service: https://<this site>/mcp (AI assistants connect here).
@@ -234,6 +239,18 @@ if os.environ.get("AID_MCP", "1") != "0":
         def mcp_stats():
             """Public MCP usage numbers: tool calls, success rate, speed, top tools and apps (no arguments)."""
             return usage.mcp_stats()
+
+
+# Pointsman gateway in front of the AI models (AID_GATEWAY=pointsman): mounted at /gw, same service.
+# It only answers this computer, so outside callers get 401. If it can't start, AID calls the models directly.
+if gateway.enabled() and has_api_key():
+    try:
+        gateway.attach(app)
+    except Exception as _e:  # noqa: BLE001 - the site must still work
+        import logging
+
+        logging.getLogger("aid").error("Pointsman not started, calling the models directly: %s", _e)
+        os.environ["AID_GATEWAY"] = "off"
 
 
 DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"

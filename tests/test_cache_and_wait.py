@@ -62,7 +62,7 @@ def test_cache_lru_and_only_successes():
 def test_api_second_ask_is_instant_and_uses_no_ai(monkeypatch):
     model = SlowRateLimitedModel()
     monkeypatch.setenv("AID_API_KEY", "test")
-    monkeypatch.setattr(api, "OpenAICompatible", lambda: model)
+    monkeypatch.setattr(api.gateway, "make_llm", lambda usage=None: model)
     monkeypatch.setattr(api, "cache", AnswerCache())
     client = TestClient(api.app)
     q = {"question": "Which state had the highest literacy in 2011?"}

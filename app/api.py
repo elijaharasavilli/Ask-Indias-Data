@@ -2,6 +2,8 @@
 
 GET  /api/health     -> status, whether an AI key is configured
 GET  /api/examples   -> example questions for the UI chips
+GET  /api/brief      -> all states; /api/brief/OR is the one-page brief of one state (reviewed queries, no AI)
+GET  /api/tests      -> the 105 test questions and the last scores; /api/tests/{id} runs the checked query now
 GET  /api/tables     -> tables and row counts (for the "Data" panel)
 POST /api/ask        -> Server-Sent Events stream of agent steps, ending with the answer
 POST /api/feedback   -> thumbs up/down on an answer (by its qid)
@@ -25,7 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from app import gateway
+from app import brief, gateway, questions
 from app.agent import has_api_key, run_agent
 from app.cache import AnswerCache
 from app.catalog import TABLE_NOTES
@@ -100,6 +102,37 @@ def health():
 @app.get("/api/examples")
 def examples():
     return [{"id": e["id"], "question": e["question"]} for e in EXAMPLES]
+
+
+@app.get("/api/brief")
+def brief_states():
+    return brief.states(db)
+
+
+@lru_cache(maxsize=40)
+def _brief(state_id: str):
+    return brief.brief(db, state_id)
+
+
+@app.get("/api/brief/{state_id}")
+def state_brief(state_id: str):
+    b = _brief(state_id.upper()[:4])
+    if b is None:
+        raise HTTPException(404, "Unknown state")
+    return b
+
+
+@app.get("/api/tests")
+def test_questions():
+    return questions.overview()
+
+
+@app.get("/api/tests/{qid}")
+def test_question(qid: str):
+    t = questions.truth(db, qid)
+    if t is None:
+        raise HTTPException(404, "Unknown test question")
+    return t
 
 
 @app.get("/api/tables")
@@ -184,7 +217,9 @@ def ask(body: Ask, request: Request):
     ip = client_ip(request.headers, request.client.host if request.client else None)
     ex = None if body.history else find_example(body.question)
     llm = None
-    if ex:  # reviewed examples always work, even without a key, and cost nothing
+    if not body.history and (state := brief.asked_for(body.question, db)):  # "a brief on Odisha": reviewed queries, no AI
+        stream, mode = brief.run_brief(state, db), "demo"
+    elif ex:  # reviewed examples always work, even without a key, and cost nothing
         stream, mode = run_demo(ex, db), "demo"
     elif not has_api_key():
         stream, mode = iter([{"type": "error", "message":

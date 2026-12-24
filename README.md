@@ -11,7 +11,7 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 ![FastAPI](https://img.shields.io/badge/FastAPI-SSE-0b0b0c?logo=fastapi&logoColor=C6F432)
 ![DuckDB](https://img.shields.io/badge/DuckDB-read--only-0b0b0c?logo=duckdb&logoColor=C6F432)
 ![React](https://img.shields.io/badge/React-18-0b0b0c?logo=react&logoColor=C6F432)
-![Tests](https://img.shields.io/badge/tests-225%20passing-C6F432?labelColor=0b0b0c)
+![Tests](https://img.shields.io/badge/tests-242%20passing-C6F432?labelColor=0b0b0c)
 
 <img src="docs/hero.jpg" alt="AID home page" width="100%" />
 
@@ -57,7 +57,17 @@ with one click. Details, tools and setup: **[docs/MCP.md](docs/MCP.md)** · publ
 | "Seems to work" | A **105-question benchmark** with hand-checked golden SQL, scored by execution accuracy: 33 dev questions plus a **72-question holdout set the agent was never tuned on**, including trap, knowledge, and Hindi and Telugu questions. |
 | "Nobody knows how it does with real users" | Every question on the live site is logged (no names) with speed and errors, visitors can mark answers right or wrong, and wrong answers become new test questions. Public numbers: `/api/stats`. |
 
+## One state, one page
+
+Ask *"Give me a brief on Odisha"* or pick a state on the start page. You get one printable sheet: people, health, schools,
+farming and rain, the rank among all states, the middle state, the trend and a source for every number
+([example](https://ask-indias-data.onrender.com/?brief=OR)). It takes no AI: every number is a reviewed query, and missing data is
+said, not filled in. It also knows the traps. Andhra Pradesh's rice chart starts in 2010-11, because earlier years include Telangana.
+
 ## Benchmark results
+
+**See all 105 questions yourself: [ask-indias-data.onrender.com/?tests](https://ask-indias-data.onrender.com/?tests).** Each one shows the
+right answer from the database and the checked query, and one click asks AID the same thing.
 
 | Question set | Questions | Correct | Date |
 |---|---|---|---|
@@ -114,6 +124,8 @@ flowchart LR
 | `app/catalog.py` | Table, unit and period descriptions given to the model |
 | `app/knowledge.py`, `knowledge/` | BM25 retrieval over definitions and caveats (RAG) |
 | `app/agent.py` | Tool-calling loop: `run_sql`, `search_docs`, `final_answer`, with follow-up memory |
+| `app/brief.py` | The one-page state brief: nine reviewed measures with rank, middle state and trends, no AI |
+| `app/questions.py` | The public test page: all questions, checked queries and true answers |
 | `app/gateway.py` | Puts [Pointsman](https://github.com/elijaharasavilli/pointsman) in front of the models: mounted at `/gw`, keeps one model per question, logs every call |
 | `app/demo.py` | 7 reviewed examples that run with no API key |
 | `app/api.py` | FastAPI: streaming answers, insights, table explorer, per-IP rate limit (real visitor IP, `app/clientip.py`), and the MCP server at `/mcp` |
@@ -136,11 +148,13 @@ two real bugs, both fixed and now covered by tests:
 
 The live site sends its AI calls through [Pointsman](https://github.com/elijaharasavilli/pointsman), my LLM gateway.
 It runs inside this same service at `/gw`, so it costs no extra hosting. When Gemini is busy, slow or sends a broken
-tool call, Pointsman switches to the next model and the visitor only sees a short note. Once a model has answered,
+tool call, Pointsman switches to the next model and the visitor only sees a short note. If a model says nothing for 12 seconds, the next one
+is asked too and the first good answer wins (`AID_GATEWAY_RACE_AFTER`). Once a model has answered,
 the rest of that question stays on it, because Gemini's thought signatures only work with the model that made them.
 
 Only the service itself can call the gateway: requests from outside get 401, so nobody can use the keys.
-Every call is logged, and the real totals are public at [`/api/stats`](https://ask-indias-data.onrender.com/api/stats)
+**[See the real numbers](https://ask-indias-data.onrender.com/?switches)**: calls saved by a switch, failures, speed and who answered.
+Every call is logged, and the raw totals are public at [`/api/stats`](https://ask-indias-data.onrender.com/api/stats)
 under `gateway`: calls, calls saved by a switch, failures, speed and which models answered.
 Set `AID_GATEWAY=off` to call the models directly.
 
@@ -150,7 +164,7 @@ Set `AID_GATEWAY=off` to call the models directly.
 pip install -r requirements.txt
 python scripts/download_data.py      # official files -> data/raw
 python -m etl.build                  # builds data/aid.duckdb
-python -m pytest -q                  # 214 tests
+python -m pytest -q                  # 231 tests
 cd frontend && npm install && npm test && cd ..   # 11 tests of the 3D map
 cp .env.example .env                 # add a free Gemini key (optional)
 uvicorn app.api:app --reload --port 8000

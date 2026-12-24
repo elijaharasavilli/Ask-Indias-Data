@@ -15,6 +15,7 @@ COPY etl/ etl/
 COPY app/ app/
 COPY knowledge/ knowledge/
 COPY scripts/ scripts/
+COPY evals/questions.yaml evals/scoreboard.yaml evals/
 COPY mcp_server/ mcp_server/
 COPY data/raw/ data/raw/
 RUN python scripts/download_data.py && python -m etl.build

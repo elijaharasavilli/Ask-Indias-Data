@@ -164,3 +164,16 @@ def test_config_never_holds_the_key(monkeypatch):
     assert cfg.providers["gemini"].api_key == "secret-123"  # read from the environment by Pointsman
     assert [t.id for t in cfg.routes["smart"].targets] == order
     assert all(len(cfg.routes["pin:" + t].targets) == 1 for t in order)
+
+
+def test_a_silent_model_gets_company_after_12_seconds(monkeypatch):
+    """The first call may ask a second model when the first is silent. The next calls of the same question stay on one model."""
+    from app import gateway
+
+    monkeypatch.setenv("AID_API_KEY", "k")
+    monkeypatch.delenv("AID_GATEWAY_RACE_AFTER", raising=False)
+    cfg = gateway.build_config()
+    assert cfg.routes["smart"].race_after == 12
+    assert all(r.race_after == 0 for name, r in cfg.routes.items() if name.startswith("pin:"))
+    monkeypatch.setenv("AID_GATEWAY_RACE_AFTER", "0")
+    assert gateway.build_config().routes["smart"].race_after == 0

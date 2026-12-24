@@ -13,7 +13,7 @@ export type AgentEvent =
   | { type: "wait"; seconds: number; reason: string }
   | { type: "sql_error"; message: string }
   | { type: "error"; message: string }
-  | { type: "answer"; answer: string; sql: string; table: Table; chart: Chart; sources: Source[]; references?: Reference[]; seconds: number; mode?: string; cached?: boolean; qid?: string };
+  | { type: "answer"; answer: string; sql: string; table: Table; chart: Chart; sources: Source[]; references?: Reference[]; seconds: number; mode?: string; cached?: boolean; qid?: string; brief?: string };
 
 export type Example = { id: string; question: string };
 export type Health = { ok: boolean; ai: boolean; model: string | null };

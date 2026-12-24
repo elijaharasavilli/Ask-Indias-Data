@@ -63,9 +63,10 @@ export function AnswerView({ a, question }: { a: Answer; question: string }) {
   return (
     <>
       <div className="card answer">
-        <h3>Answer {a.mode === "demo" && <small>reviewed example</small>}{a.cached && <small>instant · asked before</small>}</h3>
+        <h3>Answer {a.mode === "demo" && <small>{a.brief ? "reviewed queries" : "reviewed example"}</small>}{a.cached && <small>instant · asked before</small>}</h3>
         <p className={a.answer.length > 420 ? "long" : ""}>{splitNumbers(a.answer, lit).map((p, i) => (p.hit ? <mark key={i}>{p.text}</mark> : p.text))}</p>
         <div className="actions">
+          {a.brief && <a className="open" href={`/?brief=${a.brief}`}>Open the full brief</a>}
           <button type="button" onClick={() => copy(`${a.answer}${cite ? `\nSource: ${cite}` : ""}`, "Answer copied")}>Copy answer</button>
           <button type="button" onClick={share}>Share link</button>
           {hasTable && <button type="button" onClick={download}>Download CSV</button>}

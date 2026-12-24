@@ -1,17 +1,47 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ask, getJSON, type Stats, type Example, type Health, type HistoryTurn } from "./api";
 import { AnswerView, Trace, type Answer, type TraceItem } from "./Answer";
 import Explorer, { type TableInfo } from "./Explorer";
 import Hero from "./Hero";
 import HowItWorks from "./HowItWorks";
 import Palette from "./Palette";
+import Brief, { BriefPicker } from "./Brief";
+import Tests from "./Tests";
+import Switches from "./Switches";
 import { InsightStrip, type Insights } from "./Showcase";
 
 type Turn = { id: number; question: string; trace: TraceItem[]; answer: Answer | null; error: string };
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** Four pages, one address each: the site, one state on one sheet (?brief=OR), the test questions (?tests) and the AI calls (?switches). */
 export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  const state = params.get("brief");
+  if (state) return <Page><Brief id={state} /></Page>;
+  if (params.has("tests")) return <Page><Tests /></Page>;
+  if (params.has("switches")) return <Page><Switches /></Page>;
+  return <Home />;
+}
+
+const Logo = () => (
+  <a className="logo" href="/" aria-label="AID home">
+    <svg viewBox="0 0 64 64" width="25" height="25" aria-hidden><path d="M8 50 L24 30 L36 40 L56 14" fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    AID
+  </a>
+);
+
+function Page({ children }: { children: ReactNode }) {
+  return (
+    <div className="page">
+      <div className="bg-grid" aria-hidden />
+      <header className="nav wrap"><Logo /><nav><a href="/">Ask a question</a><a href="/?tests">Tests</a><a href="/?switches">AI calls</a></nav></header>
+      {children}
+    </div>
+  );
+}
+
+function Home() {
   const [examples, setExamples] = useState<Example[]>([]);
   const [health, setHealth] = useState<Health | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -100,13 +130,11 @@ export default function App() {
     <div className="page">
       <div className="bg-grid" aria-hidden />
       <header className="nav wrap">
-        <a className="logo" href="/" aria-label="AID home">
-          <svg viewBox="0 0 64 64" width="25" height="25" aria-hidden><path d="M8 50 L24 30 L36 40 L56 14" fill="none" stroke="currentColor" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" /></svg>
-          AID
-        </a>
+        <Logo />
         <nav>
           <a href="#data">Data</a>
           <a href="#how">How it works</a>
+          <a href="/?tests">Tests</a>
           <button type="button" className="kbd-btn" onClick={() => setPalette(true)} aria-label="Open search">
             <kbd>{isMac ? "⌘" : "Ctrl"}</kbd><kbd>K</kbd>
           </button>
@@ -147,6 +175,8 @@ export default function App() {
           </form>
         </div>
       )}
+
+      <BriefPicker />
 
       <HowItWorks />
 

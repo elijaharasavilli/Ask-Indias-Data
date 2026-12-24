@@ -67,7 +67,11 @@ def build_config():
     providers, order = targets_from_env()
     if not order:
         raise RuntimeError("AID_GATEWAY=pointsman needs AID_API_KEY")
-    routes: dict[str, Any] = {SMART: order}
+    # Silent for this many seconds? Pointsman asks the next model too and takes the first good answer. One question once took
+    # 51 s because a model said nothing until the 45 s limit. 0 turns it off. Only the first call of a question can do this:
+    # the later ones must stay on the model that answered (Gemini 3 thought signatures).
+    race = float(os.environ.get("AID_GATEWAY_RACE_AFTER", "12"))
+    routes: dict[str, Any] = {SMART: {"targets": order, "race_after": race} if len(order) > 1 else order}
     for t in order:
         routes[PIN + t] = [t]
     data = {

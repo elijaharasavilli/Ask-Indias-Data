@@ -1,0 +1,13 @@
+# The results shown on the public test page. Change them only after a full run (python -m evals.run_evals), good or bad.
+model: gemini-3.8-flash with fallbacks, free plan
+sets:
+  - id: dev
+    name: Written while building AID
+    questions: 33
+    correct: 33
+    date: 9 Dec 2026
+  - id: holdout
+    name: Written after AID was finished, never used to improve it
+    questions: 72
+    correct: 72
+    date: 11 Dec 2026

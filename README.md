@@ -17,9 +17,9 @@ looks up definitions, and answers with a chart, a map, the exact query and the s
 
 </div>
 
-### 🎬 Demo (71 s, with voiceover)
+### 🎬 Demo 
 
-https://github.com/user-attachments/assets/096434e6-e886-401c-9031-4665e12a51fd
+https://github.com/user-attachments/assets/f2b33040-7b7d-41e7-bdc0-9aba8ab630f0
 
 ## What it does
 
